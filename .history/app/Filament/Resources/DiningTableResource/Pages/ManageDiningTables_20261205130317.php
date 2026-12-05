@@ -1,0 +1,60 @@
+<?php
+
+namespace App\Filament\Resources\DiningTableResource\Pages;
+
+use App\Filament\Resources\DiningTableResource;
+use App\Filament\Support\FixesTableSummaryQuery;
+use App\Models\DiningTable;
+use App\Services\SettingsService;
+use App\Support\Access;
+use Filament\Actions;
+use Filament\Forms;
+use Filament\Notifications\Notification;
+use Filament\Resources\Pages\ManageRecords;
+use Illuminate\Contracts\Support\Htmlable;
+
+class ManageDiningTables extends ManageRecords
+{
+    use FixesTableSummaryQuery;
+
+    protected static string $resource = DiningTableResource::class;
+
+    public function getSubheading(): string|Htmlable|null
+    {
+        return app(SettingsService::class)->tablesEnabled()
+            ? null
+            : 'Manajemen meja belum aktif: kasir belum memakai daftar ini. Aktifkan di Pengaturan > Pengaturan Usaha.';
+    }
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            Actions\Action::make('bulk')->label('Buat banyak meja')->icon('heroicon-o-squares-plus')->color('gray')
+                ->visible(fn () => Access::can(auth()->user(), 'tables', 'create'))
+                ->modalDescription('Membuat meja berurutan, mis. awalan "Meja " mulai 1 sebanyak 10 menjadi Meja 1 sampai Meja 10. Nama yang sudah ada dilewati.')
+                ->form([
+                    Forms\Components\Select::make('branch_id')->label('Cabang')->required()
+                        ->options(fn () => Access::branchOptions(auth()->user()))
+                        ->default(fn () => Access::branchScope(auth()->user()) ?? Access::branchOptions(auth()->user())->keys()->first())
+                        ->disabled(fn () => Access::branchScope(auth()->user()) !== null)->dehydrated(),
+                    Forms\Components\TextInput::make('prefix')->label('Awalan nama')->default('Meja ')->required()->maxLength(20),
+                    Forms\Components\TextInput::make('start')->label('Mulai dari nomor')->numeric()->integer()->default(1)->required()->minValue(0),
+                    Forms\Components\TextInput::make('count')->label('Jumlah meja')->numeric()->integer()->default(10)->required()->minValue(1)->maxValue(100),
+                    Forms\Components\TextInput::make('area')->label('Area')->maxLength(40),
+                    Forms\Components\TextInput::make('capacity')->label('Kapasitas tiap meja')->numeric()->integer()->default(4)->required()->minValue(1)->maxValue(100),
+                ])
+                ->action(function (array $data) {
+                    $made = 0;
+                    for ($i = 0; $i < (int) $data['count']; $i++) {
+                        $row = DiningTable::firstOrCreate(
+                            ['branch_id' => $data['branch_id'], 'name' => $data['prefix'].((int) $data['start'] + $i)],
+                            ['area' => $data['area'] ?: null, 'capacity' => (int) $data['capacity'], 'is_active' => true],
+                        );
+                        $made += $row->wasRecentlyCreated ? 1 : 0;
+                    }
+                    Notification::make()->success()->title("{$made} meja dibuat")->send();
+                }),
+            Actions\CreateAction::make(),
+        ];
+    }
+}

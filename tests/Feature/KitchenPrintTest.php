@@ -60,8 +60,15 @@ class KitchenPrintTest extends TestCase
         $this->app->instance(TcpPrinterTransport::class, $this->fake);
 
         $this->food = Menu::where('code', 'MN-042')->firstOrFail();
-        $this->drink = Menu::where('id', '!=', $this->food->id)->firstOrFail();
         $drinks = Category::create(['name' => 'Minuman Uji', 'type' => 'menu', 'station' => 'drink']);
+        $this->drink = Menu::create([
+            'code' => 'MN-099',
+            'name' => 'Es Teh Manis',
+            'category_id' => $drinks->id,
+            'recipe_id' => $this->food->recipe_id,
+            'selling_price' => 10000,
+            'is_active' => true,
+        ]);
         $this->drink->update(['category_id' => $drinks->id]);
 
         app(SettingsService::class)->setMany(['kitchen_print' => '1', 'kitchen_mode' => 'combined', 'kitchen_trigger' => 'with_receipt']);

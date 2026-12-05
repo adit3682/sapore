@@ -62,7 +62,7 @@ class PrintSettings extends Page
                         ->options(['1' => '1', '2' => '2', '3' => '3']),
                     Forms\Components\Toggle::make('kitchen_notes')->label('Cantumkan catatan order di struk dapur'),
                 ])->columns(1),
-        ]);
+        ])->statePath('data');
     }
 
     public function save(): void

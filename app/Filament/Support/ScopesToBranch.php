@@ -14,6 +14,11 @@ trait ScopesToBranch
     public static function getEloquentQuery(): Builder
     {
         $query = parent::getEloquentQuery();
+        $model = static::getModel();
+        if ($query->getModel() === null) {
+            $query->setModel(new $model());
+        }
+
         $scope = Access::branchScope(auth()->user());
 
         return $scope === null

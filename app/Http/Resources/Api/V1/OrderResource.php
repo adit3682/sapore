@@ -16,6 +16,7 @@ class OrderResource extends JsonResource
             'status' => $this->status->value,
             'order_type' => $this->order_type,
             'table_label' => $this->table_label,
+            'dining_table_id' => $this->dining_table_id,
             'items' => $this->items->map(fn ($i) => [
                 'order_item_id' => $i->id, // dipakai klien untuk retur
                 'returned_qty' => $this->returnedQty($i->id),

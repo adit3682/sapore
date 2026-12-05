@@ -19,6 +19,7 @@ class StoreOrderRequest extends FormRequest
             'uuid' => ['required', 'uuid'],
             'order_type' => ['nullable', 'in:dine_in,take_away'],
             'table_label' => ['nullable', 'string', 'max:30'],
+            'dining_table_id' => ['nullable', 'integer'], // dipakai bila manajemen meja aktif; divalidasi per cabang di TableService
             'branch_id' => ['nullable', 'integer', 'exists:branches,id'], // hanya dipakai akun pusat (Owner)
             'notes' => ['nullable', 'string', 'max:500'],
             'items' => ['required', 'array', 'min:1', 'max:100'],
@@ -34,6 +35,6 @@ class StoreOrderRequest extends FormRequest
     /** @return array<string, mixed> */
     public function orderHeader(): array
     {
-        return $this->safe()->only(['uuid', 'order_type', 'table_label', 'notes', 'branch_id']);
+        return $this->safe()->only(['uuid', 'order_type', 'table_label', 'dining_table_id', 'notes', 'branch_id']);
     }
 }

@@ -75,6 +75,18 @@ class SettingsService
         ];
     }
 
+    /** Manajemen meja aktif? (Pengaturan Usaha). Bawaan: tidak. */
+    public function tablesEnabled(): bool
+    {
+        return $this->get('table_management') === '1';
+    }
+
+    /** Dine In wajib memilih meja. Hanya bermakna bila manajemen meja aktif. */
+    public function tableRequired(): bool
+    {
+        return $this->tablesEnabled() && $this->get('table_required') === '1';
+    }
+
     private function rate(string $key, int $fallback, ?int $branchId): string
     {
         if ($branchId) {

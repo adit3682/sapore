@@ -56,7 +56,13 @@ class User extends Authenticatable implements FilamentUser
             'is_active' => 'boolean',
             'must_change_password' => 'boolean',
             'password_changed_at' => 'datetime',
+            'last_login_at' => 'datetime',
         ];
+    }
+
+    public function loginLogs(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(LoginLog::class);
     }
 
     public function branch(): BelongsTo

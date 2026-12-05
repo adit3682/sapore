@@ -49,6 +49,16 @@ class MenuResource extends Resource
                     ->searchable()->preload(),
             ])->columns(3),
 
+            Forms\Components\Section::make('Foto & Stok Harian')->schema([
+                Forms\Components\FileUpload::make('image_path')->label('Foto menu')->image()
+                    ->disk('public')->directory('menu-images')->visibility('public')->maxSize(2048)
+                    ->imageResizeMode('cover')->imageCropAspectRatio('4:3')
+                    ->imageResizeTargetWidth('800')->imageResizeTargetHeight('600')
+                    ->helperText('JPG/PNG, maks. 2 MB. Otomatis dipotong rasio 4:3.'),
+                Forms\Components\TextInput::make('daily_quota')->label('Kuota harian default (porsi)')
+                    ->numeric()->integer()->minValue(0)
+                    ->helperText('Kosongkan bila tidak dibatasi. Bila diisi, kuota ini dipakai otomatis tiap hari; ubah per hari di Penjualan > Stok Menu Harian.'),
+            ])->columns(2),
             Forms\Components\Section::make('Resep & HPP')->schema([
                 Forms\Components\Select::make('recipe_id')->label('Pilih resep')->required()
                     ->options(fn () => Recipe::where('status', RecipeStatus::Active->value)->orderBy('name')->pluck('name', 'id'))
@@ -73,6 +83,7 @@ class MenuResource extends Resource
         return $table
             ->modifyQueryUsing(fn (Builder $query) => $query->with(['recipe', 'category']))
             ->columns([
+                Tables\Columns\ImageColumn::make('image_path')->label('Foto')->disk('public')->square()->size(44),
                 Tables\Columns\TextColumn::make('code')->label('Kode')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('name')->label('Nama')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('category.name')->label('Kategori')->placeholder('-'),

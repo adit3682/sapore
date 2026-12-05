@@ -91,7 +91,7 @@ class OrderReturnService
 
         return DB::transaction(function () use ($order, $payload, $actor, $mode, $reason) {
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
-            if ($order->status !== OrderStatus::Paid) {
+            if (! in_array($order->status, [OrderStatus::Paid, OrderStatus::Returned], true)) {
                 throw new RuntimeException('Retur hanya untuk order yang sudah dibayar.');
             }
 
@@ -188,7 +188,15 @@ class OrderReturnService
 
             $this->moveStock($order, $return, $lines, $mode, $actor);
 
+            // makanan utuh kembali ke dapur (restock): porsi menu harian ikut tersedia lagi
+            if ($mode === 'restock') {
+                app(DailyStockService::class)->release($order->branch_id, $order->created_at->toDateString(), array_map(fn ($l) => [
+                    'type' => $l['item']->item_type, 'id' => $l['item']->item_id, 'qty' => $l['qty'],
+                ], $lines));
+            }
+
             $order->update(['refunded_total' => bcadd((string) $order->refunded_total, $total, 2)]);
+            $order->update(['status' => OrderStatus::Returned]);
 
             return $return->load('items');
         });

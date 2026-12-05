@@ -44,6 +44,9 @@ class PosPage extends Page
 
     public string $tableLabel = '';
 
+    /** Meja terpilih (hanya bila Manajemen meja aktif). Sengaja tanpa tipe: nilai dari <select> bisa berupa teks kosong. */
+    public $diningTableId = null;
+
     public string $orderType = 'dine_in';
 
     public string $paymentMethod = 'cash';
@@ -66,6 +69,10 @@ class PosPage extends Page
         $scope = Access::branchScope(auth()->user());
         $this->branchId = $scope;
 
+        if (($t = request()->query('table')) && ctype_digit((string) $t)) {
+            $this->diningTableId = (int) $t; // dari halaman Status Meja: meja kosong yang diklik
+        }
+
         if ($id = request()->query('order')) {
             $order = Order::with('items')->where('status', OrderStatus::Open->value)
                 ->when($scope !== null, fn ($q) => $q->where('branch_id', $scope))->find($id);
@@ -73,6 +80,7 @@ class PosPage extends Page
                 $this->orderId = $order->id;
                 $this->branchId = $order->branch_id;
                 $this->tableLabel = (string) $order->table_label;
+                $this->diningTableId = $order->dining_table_id;
                 $this->orderType = $order->order_type;
                 foreach ($order->items as $i) {
                     $this->cart["{$i->item_type}:{$i->item_id}"] = ['type' => $i->item_type, 'id' => $i->item_id, 'qty' => (int) $i->qty];
@@ -81,10 +89,35 @@ class PosPage extends Page
         }
     }
 
+    public function tablesEnabled(): bool
+    {
+        return app(\App\Services\SettingsService::class)->tablesEnabled();
+    }
+
+    public function updatedOrderType(string $value): void
+    {
+        if ($value === 'take_away') {
+            $this->diningTableId = null; // Take Away tidak memakai meja
+        }
+    }
+
+    /** Meja yang boleh dipilih: kosong, atau meja milik order yang sedang diubah. @return array<int, string> */
+    public function tableChoices(): array
+    {
+        if (! $this->branchId) {
+            return [];
+        }
+
+        return app(\App\Services\TableService::class)->board($this->branchId)
+            ->filter(fn ($t) => $t->openOrder === null || $t->openOrder->id === $this->orderId)
+            ->mapWithKeys(fn ($t) => [$t->id => $t->name.($t->area ? " · {$t->area}" : '')." ({$t->capacity} kursi)"])
+            ->all();
+    }
+
     /** Pilihan cabang untuk akun pusat; kosong untuk akun cabang (terkunci). */
     public function branchChoices(): array
     {
-        return Access::isCentral(auth()->user()) ? Branch::where('is_active', true)->orderBy('name')->pluck('name', 'id')->all() : [];
+        return Access::isCentral(auth()->user()) ? Branch::query()->orderBy('name')->pluck('name', 'id')->all() : [];
     }
 
     /** @return array<int, array{key: string, label: string}> */
@@ -104,6 +137,7 @@ class PosPage extends Page
     {
         $items = [];
         $needle = trim($this->search);
+        $left = $this->dailyLeft();
 
         if ($this->category !== 'package') {
             $menus = Menu::with('category')->where('is_active', true)
@@ -111,7 +145,8 @@ class PosPage extends Page
                 ->when($needle !== '', fn ($q) => $q->where('name', 'like', "%{$needle}%"))
                 ->orderBy('name')->get();
             foreach ($menus as $m) {
-                $items[] = ['type' => 'menu', 'id' => $m->id, 'name' => $m->name, 'price' => (string) $m->selling_price, 'tag' => $m->category?->name ?? 'Menu'];
+                $items[] = ['type' => 'menu', 'id' => $m->id, 'name' => $m->name, 'price' => (string) $m->selling_price, 'tag' => $m->category?->name ?? 'Menu',
+                    'image' => $m->imageUrl(), 'left' => $left["menu-{$m->id}"] ?? null];
             }
         }
 
@@ -120,7 +155,8 @@ class PosPage extends Page
                 ->when($needle !== '', fn ($q) => $q->where('name', 'like', "%{$needle}%"))
                 ->orderBy('name')->get();
             foreach ($packages as $p) {
-                $items[] = ['type' => 'package', 'id' => $p->id, 'name' => $p->name, 'price' => (string) $p->selling_price, 'tag' => 'Paket'];
+                $items[] = ['type' => 'package', 'id' => $p->id, 'name' => $p->name, 'price' => (string) $p->selling_price, 'tag' => 'Paket',
+                    'image' => $p->imageUrl(), 'left' => $left["package-{$p->id}"] ?? null];
             }
         }
 
@@ -164,15 +200,39 @@ class PosPage extends Page
         $this->category = $key;
     }
 
+    /** Sisa porsi hari ini untuk cabang transaksi (kosong bila cabang belum dipilih). @return array<string, int> */
+    private function dailyLeft(): array
+    {
+        return $this->branchId ? app(\App\Services\DailyStockService::class)->catalogRemaining($this->branchId, today()->toDateString()) : [];
+    }
+
+    /** Pembatas ringan di layar untuk order BARU; yang berwenang tetap server (saat order disimpan). */
+    private function canAddMore(string $type, int $id): bool
+    {
+        if ($this->orderId) {
+            return true; // mengubah order tersimpan: porsinya sudah terpesan, server yang menghitung selisih
+        }
+        $left = $this->dailyLeft()["{$type}-{$id}"] ?? null;
+        if ($left === null || (($this->cart["{$type}:{$id}"]['qty'] ?? 0) + 1) <= $left) {
+            return true;
+        }
+        Notification::make()->warning()->title($left <= 0 ? 'Menu ini sudah habis hari ini' : "Sisa hanya {$left} porsi")->send();
+
+        return false;
+    }
+
     public function add(string $type, int $id): void
     {
+        if (! $this->canAddMore($type, $id)) {
+            return;
+        }
         $key = "{$type}:{$id}";
         $this->cart[$key] = ['type' => $type, 'id' => $id, 'qty' => ($this->cart[$key]['qty'] ?? 0) + 1];
     }
 
     public function increment(string $key): void
     {
-        if (isset($this->cart[$key])) {
+        if (isset($this->cart[$key]) && ($this->orderId || $this->canAddMore($this->cart[$key]['type'], (int) $this->cart[$key]['id']))) {
             $this->cart[$key]['qty']++;
         }
     }
@@ -195,7 +255,7 @@ class PosPage extends Page
 
     public function clearCart(): void
     {
-        $this->reset('cart', 'tableLabel', 'orderId', 'amountPaid');
+        $this->reset('cart', 'tableLabel', 'orderId', 'amountPaid', 'diningTableId');
         $this->orderType = 'dine_in';
         $this->paymentMethod = 'cash';
     }
@@ -240,6 +300,9 @@ class PosPage extends Page
             'table_label' => $this->tableLabel !== '' ? $this->tableLabel : null,
             'branch_id' => $this->branchId,
         ];
+        if ($this->tablesEnabled()) {
+            $header['dining_table_id'] = (int) $this->diningTableId ?: null; // kunci selalu ada: memilih, memindah, atau melepas meja
+        }
 
         if ($this->orderId && ($existing = Order::when($scope !== null, fn ($q) => $q->where('branch_id', $scope))->find($this->orderId))) {
             return $service->replaceItems($existing, $lines, $header);

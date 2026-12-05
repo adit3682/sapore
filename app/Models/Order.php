@@ -10,7 +10,7 @@ use Illuminate\Support\Str;
 
 class Order extends Model
 {
-    protected $fillable = [
+    protected $fillable = ['dining_table_id', 
         'uuid', 'number', 'branch_id', 'cashier_id', 'order_type', 'table_label', 'status',
         'subtotal', 'tax_rate', 'tax_amount', 'service_rate', 'service_amount', 'total',
         'payment_method', 'amount_paid', 'change_amount', 'refunded_total', 'paid_at', 'notes',
@@ -66,5 +66,10 @@ class Order extends Model
     public function cashier(): BelongsTo
     {
         return $this->belongsTo(User::class, 'cashier_id');
+    }
+
+    public function diningTable(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(DiningTable::class);
     }
 }

@@ -52,11 +52,20 @@
 
             <div class="sp-grid">
                 @foreach ($items as $item)
-                    <button type="button" class="sp-card" wire:click="add('{{ $item['type'] }}', {{ $item['id'] }})"
-                            style="border-top-color: {{ $accent[$item['tag']] ?? '#1a365d' }}">
+                    @php $soldOut = ($item['left'] ?? null) === 0; @endphp
+                    <button type="button" class="sp-card" @disabled($soldOut) wire:click="add('{{ $item['type'] }}', {{ $item['id'] }})"
+                            style="border-top-color: {{ $accent[$item['tag']] ?? '#1a365d' }}; {{ $soldOut ? 'opacity:.55;cursor:not-allowed' : '' }}">
+                        @if (! empty($item['image']))
+                            <img src="{{ $item['image'] }}" alt="" loading="lazy" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;margin-bottom:8px">
+                        @endif
                         <div class="name">{{ $item['name'] }}</div>
                         <div class="price">{{ $rp($item['price']) }}</div>
                         <span class="tag">{{ $item['tag'] }}</span>
+                        @if (($item['left'] ?? null) !== null)
+                            <span class="tag" style="margin-left:4px;{{ $soldOut ? 'background:#f8e4e1;color:#b94a48' : ($item['left'] <= 3 ? 'background:#fbefd9;color:#b8741a' : '') }}">
+                                {{ $soldOut ? 'Habis' : 'Sisa '.$item['left'] }}
+                            </span>
+                        @endif
                     </button>
                 @endforeach
             </div>
@@ -71,7 +80,16 @@
             </div>
 
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0">
-                <input type="text" class="sp-input" placeholder="Meja (mis. 07)" wire:model="tableLabel">
+                @if ($this->tablesEnabled())
+                    <select class="sp-input" wire:model="diningTableId">
+                        <option value="">Pilih meja...</option>
+                        @foreach ($this->tableChoices() as $tid => $tlabel)
+                            <option value="{{ $tid }}">{{ $tlabel }}</option>
+                        @endforeach
+                    </select>
+                @else
+                    <input type="text" class="sp-input" placeholder="Nomor meja" wire:model="tableLabel">
+                @endif
                 <select class="sp-input" wire:model="orderType">
                     <option value="dine_in">Dine In</option>
                     <option value="take_away">Take Away</option>

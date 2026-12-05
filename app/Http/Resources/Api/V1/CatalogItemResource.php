@@ -20,6 +20,7 @@ class CatalogItemResource extends JsonResource
             'name' => $this->name,
             'category' => $isMenu ? $this->category?->name : 'Paket',
             'price' => (string) $this->selling_price,
+            'image_url' => $this->imageUrl(),
             'is_active' => (bool) $this->is_active,
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];

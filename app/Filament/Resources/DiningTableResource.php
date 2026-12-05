@@ -1,0 +1,89 @@
+<?php
+
+namespace App\Filament\Resources;
+
+use App\Filament\Resources\DiningTableResource\Pages;
+use App\Filament\Support\ChecksAccess;
+use App\Filament\Support\ScopesToBranch;
+use App\Models\DiningTable;
+use App\Support\Access;
+use Closure;
+use Filament\Forms;
+use Filament\Forms\Form;
+use Filament\Resources\Resource;
+use Filament\Tables;
+use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+
+/** Daftar meja per cabang. Dipakai kasir bila "Manajemen meja" diaktifkan di Pengaturan Usaha. */
+class DiningTableResource extends Resource
+{
+    use ChecksAccess, ScopesToBranch;
+
+    protected static string $accessKey = 'tables';
+    protected static ?string $model = DiningTable::class;
+    protected static ?string $navigationIcon = 'heroicon-o-squares-2x2';
+    protected static ?string $navigationGroup = 'Penjualan';
+    protected static ?string $modelLabel = 'Meja';
+    protected static ?string $pluralModelLabel = 'Meja';
+    protected static ?int $navigationSort = 16;
+
+    public static function form(Form $form): Form
+    {
+        return $form->schema([
+            Forms\Components\Select::make('branch_id')->label('Cabang')->required()
+                ->options(fn () => Access::branchOptions(auth()->user()))
+                ->default(fn () => Access::branchScope(auth()->user()))
+                ->disabled(fn () => Access::branchScope(auth()->user()) !== null)->dehydrated()->live(),
+            Forms\Components\TextInput::make('name')->label('Nama meja')->required()->maxLength(30)->placeholder('Meja 7')
+                ->rules([
+                    fn (Forms\Get $get, ?Model $record): Closure => function (string $attribute, $value, Closure $fail) use ($get, $record) {
+                        $dup = DiningTable::where('branch_id', $get('branch_id'))->where('name', $value)
+                            ->when($record, fn ($q) => $q->whereKeyNot($record->id))->exists();
+                        if ($dup) {
+                            $fail('Nama meja sudah dipakai di cabang ini.');
+                        }
+                    },
+                ]),
+            Forms\Components\TextInput::make('area')->label('Area')->maxLength(40)->placeholder('Indoor, Outdoor, VIP, Lantai 2'),
+            Forms\Components\TextInput::make('capacity')->label('Kapasitas (kursi)')->numeric()->integer()->required()
+                ->minValue(1)->maxValue(100)->default(4),
+            Forms\Components\Toggle::make('is_active')->label('Aktif')->default(true)
+                ->helperText('Meja nonaktif tidak muncul di kasir (mis. sedang diperbaiki).'),
+        ])->columns(2);
+    }
+
+    public static function table(Table $table): Table
+    {
+        return $table
+            ->modifyQueryUsing(fn (Builder $q) => $q->with(['branch', 'openOrder']))
+            ->columns([
+                Tables\Columns\TextColumn::make('name')->label('Meja')->searchable()->sortable(),
+                Tables\Columns\TextColumn::make('area')->label('Area')->placeholder('-')->sortable(),
+                Tables\Columns\TextColumn::make('capacity')->label('Kursi')->alignEnd(),
+                Tables\Columns\TextColumn::make('branch.name')->label('Cabang'),
+                Tables\Columns\TextColumn::make('state')->label('Status')->badge()
+                    ->state(fn (DiningTable $r) => ! $r->is_active ? 'Nonaktif' : ($r->openOrder ? 'Terisi' : 'Kosong'))
+                    ->color(fn (string $state) => match ($state) {'Terisi' => 'warning', 'Nonaktif' => 'gray', default => 'success'})
+                    ->description(fn (DiningTable $r) => $r->openOrder?->number),
+                Tables\Columns\ToggleColumn::make('is_active')->label('Aktif')
+                    ->disabled(fn () => ! Access::can(auth()->user(), 'tables', 'update')),
+            ])
+            ->filters([
+                Tables\Filters\SelectFilter::make('branch_id')->label('Cabang')
+                    ->options(fn () => Access::branchOptions(auth()->user())),
+                Tables\Filters\TernaryFilter::make('is_active')->label('Aktif'),
+            ])
+            ->actions([
+                Tables\Actions\EditAction::make(),
+                Tables\Actions\DeleteAction::make(),
+            ])
+            ->defaultSort('name');
+    }
+
+    public static function getPages(): array
+    {
+        return ['index' => Pages\ManageDiningTables::route('/')];
+    }
+}

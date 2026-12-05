@@ -45,6 +45,10 @@ class PackageResource extends Resource
                 Forms\Components\TextInput::make('selling_price')->label('Harga jual')->numeric()->required()
                     ->minValue(0)->prefix('Rp')->live(onBlur: true),
                 Forms\Components\Toggle::make('is_active')->label('Aktif')->default(true)->inline(false),
+                Forms\Components\FileUpload::make('image_path')->label('Foto paket')->image()
+                    ->disk('public')->directory('package-images')->visibility('public')->maxSize(2048)
+                    ->imageResizeMode('cover')->imageCropAspectRatio('4:3')
+                    ->imageResizeTargetWidth('800')->imageResizeTargetHeight('600'),
             ])->columns(4),
 
             Forms\Components\Section::make('Isi Paket')->schema([
@@ -71,6 +75,7 @@ class PackageResource extends Resource
         return $table
             ->modifyQueryUsing(fn ($query) => $query->with('items.menu.recipe'))
             ->columns([
+                Tables\Columns\ImageColumn::make('image_path')->label('Foto')->disk('public')->square()->size(44),
                 Tables\Columns\TextColumn::make('code')->label('Kode')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('name')->label('Nama')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('items_count')->label('Isi')->counts('items')->suffix(' menu'),
@@ -86,6 +91,9 @@ class PackageResource extends Resource
                     }),
                 Tables\Columns\ToggleColumn::make('is_active')->label('Aktif')
                     ->disabled(fn () => ! Access::can(auth()->user(), 'menus', 'update')),
+            ])
+            ->filters([
+                Tables\Filters\TernaryFilter::make('is_active')->label('Aktif'),
             ])
             ->actions([Tables\Actions\EditAction::make()])
             ->defaultSort('code');

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\OrderActionRequest;
 use App\Http\Resources\Api\V1\CatalogItemResource;
 use App\Models\Menu;
+use App\Services\DailyStockService;
 use App\Models\Package;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Carbon;
@@ -19,6 +20,7 @@ class CatalogController extends Controller
      */
     public function index(OrderActionRequest $request): JsonResponse
     {
+        $branchId = $request->user()->branch_id;
         $since = $request->query('updated_since');
         $sinceAt = $since ? Carbon::parse($since) : null;
 
@@ -28,6 +30,8 @@ class CatalogController extends Controller
         return response()->json([
             'server_time' => now()->toIso8601String(),
             'data' => CatalogItemResource::collection($menus->concat($packages)->values()),
+            // Sisa porsi hari ini (kunci "menu-ID"/"package-ID"); item tanpa batas tidak ada di sini. Selalu lengkap, bukan delta.
+            'daily_stock' => (object) ($branchId ? app(DailyStockService::class)->catalogRemaining((int) $branchId, today()->toDateString()) : []),
         ]);
     }
 }

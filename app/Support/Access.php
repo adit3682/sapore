@@ -26,6 +26,7 @@ final class Access
         return [
             'branches' => ['owner' => $crud],
             'settings' => ['owner' => ['view', 'update']], // Pengaturan Usaha: tarif umum, target food cost, struk
+            'login_logs' => ['owner' => ['view']], // Log Login: login terakhir dan percobaan gagal semua user
             'users' => ['owner' => $crud, 'manager' => $crud], // manager dibatasi lagi oleh UserAdminService
             'master_data' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r, 'inventory' => $crud],
             'recipes' => ['owner' => $crud, 'manager' => $crud, 'chef' => $crud],
@@ -47,6 +48,10 @@ final class Access
             ],
             'stock_opnames' => [
                 'owner' => [...$crud, 'confirm'], 'manager' => [...$crud, 'confirm'], 'inventory' => [...$crud, 'confirm'],
+            ],
+            'tables' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r, 'cashier' => $r], // Manajemen Meja
+            'daily_stock' => [ // Stok Menu Harian: kuota porsi per hari
+                'owner' => $crud, 'manager' => $crud, 'chef' => ['view', 'create', 'update'], 'cashier' => $r,
             ],
             'pos' => ['owner' => $cr, 'manager' => $cr, 'cashier' => $cr],
             'orders' => [
@@ -91,11 +96,14 @@ final class Access
         if (! $user) {
             return -1;
         }
+        if (self::roleOf($user) === Role::Owner) {
+            return null;
+        }
         if ($user->branch_id) {
             return (int) $user->branch_id;
         }
 
-        return self::roleOf($user) === Role::Owner ? null : -1;
+        return -1;
     }
 
     public static function isCentral(?User $user): bool
@@ -108,7 +116,7 @@ final class Access
     {
         $scope = self::branchScope($user);
 
-        return Branch::where('is_active', true)
+        return Branch::query()
             ->when($scope !== null, fn ($q) => $q->whereKey($scope))
             ->orderBy('name')->pluck('name', 'id');
     }

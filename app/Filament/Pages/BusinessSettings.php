@@ -46,6 +46,8 @@ class BusinessSettings extends Page
             'receipt_name' => $receipt['name'],
             'receipt_footer' => $receipt['footer'],
             'receipt_paper' => $receipt['paper'],
+            'table_management' => $s->tablesEnabled(),
+            'table_required' => $s->tableRequired(),
         ]);
     }
 
@@ -68,6 +70,13 @@ class BusinessSettings extends Page
                         ->numeric()->required()->minValue(1)->maxValue(100)->step(0.1)->suffix('%'),
                 ]),
 
+            Forms\Components\Section::make('Manajemen meja')
+                ->description('Bila aktif, kasir memilih meja untuk pesanan Dine In. Satu meja hanya boleh punya satu order yang belum dibayar. Daftar meja diatur di Penjualan > Meja.')
+                ->schema([
+                    Forms\Components\Toggle::make('table_management')->label('Aktifkan manajemen meja')->live(),
+                    Forms\Components\Toggle::make('table_required')->label('Dine In wajib memilih meja')
+                        ->visible(fn (\Filament\Forms\Get $get) => (bool) $get('table_management')),
+                ]),
             Forms\Components\Section::make('Struk')
                 ->description('Nama, alamat, dan telepon di struk diambil dari data Cabang.')
                 ->schema([
@@ -92,6 +101,8 @@ class BusinessSettings extends Page
             'receipt_name' => trim((string) $d['receipt_name']),
             'receipt_footer' => trim((string) ($d['receipt_footer'] ?? '')),
             'receipt_paper' => $d['receipt_paper'],
+            'table_management' => ! empty($d['table_management']) ? '1' : '0',
+            'table_required' => ! empty($d['table_management']) && ! empty($d['table_required']) ? '1' : '0',
         ]);
 
         Notification::make()->success()->title('Pengaturan disimpan')

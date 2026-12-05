@@ -135,18 +135,24 @@ class OrderService
         $calc = $this->calculate($lines, $branchId);
 
         return DB::transaction(function () use ($header, $calc, $cashier, $branchId) {
+            $header = app(TableService::class)->resolve($header, $branchId); // aturan meja (bila diaktifkan)
             $order = Order::create([
                 'uuid' => $header['uuid'] ?? null,
                 'branch_id' => $branchId,
                 'cashier_id' => $cashier->id,
                 'order_type' => $header['order_type'] ?? 'dine_in',
                 'table_label' => $header['table_label'] ?? null,
+                'dining_table_id' => $header['dining_table_id'] ?? null,
                 'notes' => $header['notes'] ?? null,
                 'status' => OrderStatus::Open,
             ]);
             $order->update(['number' => sprintf('ORD-%s-%05d', now()->format('Y'), $order->id)]);
 
-            return $this->fill($order, $calc);
+            $order = $this->fill($order, $calc);
+            // porsi menu harian dipesan saat order dibuat; gagal (habis) = seluruh pembuatan order dibatalkan
+            app(DailyStockService::class)->reserve($branchId, $order->created_at->toDateString(), $calc['lines']);
+
+            return $order;
         });
     }
 
@@ -162,10 +168,26 @@ class OrderService
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
             $this->assertOpen($order);
 
+            $daily = app(DailyStockService::class);
+            $date = $order->created_at->toDateString();
+            $daily->release($order->branch_id, $date, $order->items->map(fn ($i) => [
+                'type' => $i->item_type, 'id' => $i->item_id, 'qty' => $i->qty,
+            ])->all());
+            $daily->reserve($order->branch_id, $date, $calc['lines']);
+
             $order->fill(array_filter([
                 'order_type' => $header['order_type'] ?? null,
                 'table_label' => $header['table_label'] ?? null,
-            ], fn ($v) => $v !== null))->save();
+            ], fn ($v) => $v !== null));
+            if (array_key_exists('dining_table_id', $header)) {
+                // pemilihan meja dikirim (mungkin kosong): pindah meja / lepas meja; nama meja jadi table_label
+                $resolved = app(TableService::class)->resolve($header + ['order_type' => $order->order_type], $order->branch_id, $order->id);
+                $order->dining_table_id = $resolved['dining_table_id'] ?? null;
+                if (array_key_exists('dining_table_id', $resolved)) {
+                    $order->table_label = $resolved['table_label'] ?? null;
+                }
+            }
+            $order->save();
 
             return $this->fill($order, $calc);
         });
@@ -253,10 +275,18 @@ class OrderService
     /** Batalkan order yang belum dibayar. Order Paid tidak bisa dibatalkan di sini (butuh alur retur). */
     public function void(Order $order): Order
     {
-        $this->assertOpen($order);
-        $order->update(['status' => OrderStatus::Void]);
+        return DB::transaction(function () use ($order) {
+            $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            $this->assertOpen($order);
 
-        return $order;
+            // porsi menu harian kembali tersedia
+            app(DailyStockService::class)->release($order->branch_id, $order->created_at->toDateString(), $order->items->map(fn ($i) => [
+                'type' => $i->item_type, 'id' => $i->item_id, 'qty' => $i->qty,
+            ])->all());
+            $order->update(['status' => OrderStatus::Void]);
+
+            return $order;
+        });
     }
 
     // ------------------------------------------------------------------

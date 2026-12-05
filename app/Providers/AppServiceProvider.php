@@ -6,7 +6,11 @@ use App\Models\Menu;
 use App\Models\Package;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use App\Support\LoginActivity;
+use Illuminate\Auth\Events\Failed;
+use Illuminate\Auth\Events\Login;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -28,6 +32,18 @@ class AppServiceProvider extends ServiceProvider
             \Illuminate\Support\Facades\URL::forceScheme('https');
         }
         JsonResource::withoutWrapping();
+
+        // Log login panel web (guard web). Login aplikasi kasir (API) dicatat di AuthController.
+        Event::listen(Login::class, function (Login $e) {
+            if ($e->guard === 'web' && $e->user instanceof User) {
+                LoginActivity::success($e->user, 'web');
+            }
+        });
+        Event::listen(Failed::class, function (Failed $e) {
+            if ($e->guard === 'web') {
+                LoginActivity::failed($e->credentials['email'] ?? null, $e->user instanceof User ? $e->user : null, 'web');
+            }
+        });
 
         Relation::enforceMorphMap([
             'menu' => Menu::class,

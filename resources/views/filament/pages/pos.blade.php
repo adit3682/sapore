@@ -91,6 +91,10 @@
                     <input type="text" class="sp-input" placeholder="Nomor meja" wire:model="tableLabel">
                 @endif
                 <select class="sp-input" wire:model="orderType">
+=======
+                <input type="text" class="sp-input" placeholder="Nomor meja" wire:model="tableLabel">
+>>>>>>> 78fd23f943f14007b8e6ae7dc58b6e1f7736d240
+                <select class="sp-input" wire:model="orderType">
                     <option value="dine_in">Dine In</option>
                     <option value="take_away">Take Away</option>
                 </select>

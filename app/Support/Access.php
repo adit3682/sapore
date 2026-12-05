@@ -49,6 +49,11 @@ final class Access
             'stock_opnames' => [
                 'owner' => [...$crud, 'confirm'], 'manager' => [...$crud, 'confirm'], 'inventory' => [...$crud, 'confirm'],
             ],
+            'printers' => ['owner' => $crud, 'manager' => ['view', 'create', 'update']], // Printer jaringan (kasir/dapur)
+            'print_jobs' => [ // Antrean Cetak: lihat dan kirim ulang yang gagal
+                'owner' => ['view', 'update'], 'manager' => ['view', 'update'], 'cashier' => ['view', 'update'], 'chef' => ['view'],
+            ],
+            'recap' => ['owner' => ['view'], 'manager' => ['view'], 'cashier' => ['view']], // Rekap Harian
             'tables' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r, 'cashier' => $r], // Manajemen Meja
             'daily_stock' => [ // Stok Menu Harian: kuota porsi per hari
                 'owner' => $crud, 'manager' => $crud, 'chef' => ['view', 'create', 'update'], 'cashier' => $r,

@@ -25,7 +25,10 @@
     </style>
 
     <div style="display:flex;gap:8px;justify-content:center;margin-bottom:12px">
-        <x-filament::button color="primary" icon="heroicon-o-printer" x-on:click="window.print()">Cetak</x-filament::button>
+        <x-filament::button color="primary" icon="heroicon-o-printer" x-on:click="$wire.browserPrinted(); window.print()">Cetak</x-filament::button>
+        @if ($this->hasCashierPrinter())
+            <x-filament::button color="gray" icon="heroicon-o-signal" wire:click="printToPrinter">Cetak ke printer kasir</x-filament::button>
+        @endif
         <x-filament::button color="gray" tag="a" href="javascript:history.back()">Kembali</x-filament::button>
     </div>
 
@@ -93,6 +96,6 @@
     </div>
 
     @if ($this->autoPrint())
-        <script>window.addEventListener('load', () => setTimeout(() => window.print(), 400));</script>
+        <div x-data x-init="setTimeout(() => { $wire.browserPrinted(); window.print(); }, 400)"></div>
     @endif
 </x-filament-panels::page>

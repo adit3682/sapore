@@ -35,6 +35,10 @@ class CategoryResource extends Resource
             Forms\Components\TextInput::make('name')->label('Nama')->required()->maxLength(255),
             Forms\Components\Select::make('type')->label('Jenis')->required()
                 ->options(['ingredient' => 'Bahan baku', 'menu' => 'Menu']),
+            Forms\Components\Select::make('station')->label('Stasiun dapur')
+                ->options(['food' => 'Makanan', 'drink' => 'Minuman'])->placeholder('Makanan (bawaan)')
+                ->visible(fn (Forms\Get $get) => $get('type') === 'menu')
+                ->helperText('Dipakai memisahkan struk dapur: menu kategori Minuman dicetak di printer minuman.'),
             Forms\Components\Select::make('parent_id')->label('Induk (opsional)')
                 ->relationship('parent', 'name')->searchable()->preload(),
         ]);

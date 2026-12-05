@@ -70,6 +70,48 @@ class ReceiptPage extends Page
         }
     }
 
+    private function record(): Order|OrderReturn
+    {
+        $scope = Access::branchScope(auth()->user());
+
+        return $this->type === 'return'
+            ? OrderReturn::when($scope !== null, fn ($q) => $q->where('branch_id', $scope))->findOrFail($this->recordId)
+            : Order::when($scope !== null, fn ($q) => $q->where('branch_id', $scope))->findOrFail($this->recordId);
+    }
+
+    public function hasCashierPrinter(): bool
+    {
+        return \App\Models\Printer::where('branch_id', $this->record()->branch_id)->where('role', 'cashier')->where('is_active', true)->exists();
+    }
+
+    /** Dipanggil saat tombol Cetak (dialog cetak browser) ditekan: struk dapur ikut tercetak bila diatur demikian. */
+    public function browserPrinted(): void
+    {
+        $record = $this->record();
+        if ($record instanceof Order) {
+            rescue(fn () => app(\App\Services\PrintService::class)->kitchen($record, 'receipt', auth()->user()), report: true);
+        }
+    }
+
+    /** Cetak ke printer kasir (LAN); struk dapur ikut tercetak sesuai pengaturan. */
+    public function printToPrinter(): void
+    {
+        $print = app(\App\Services\PrintService::class);
+        $record = $this->record();
+        $job = $print->receiptFromData($this->receipt(), $record->branch_id, $record instanceof Order ? $record->id : null, auth()->user());
+        if (! $job) {
+            \Filament\Notifications\Notification::make()->warning()->title('Belum ada printer kasir')
+                ->body('Tambahkan printer berperan "Kasir" di Pengaturan > Printer.')->send();
+
+            return;
+        }
+        if ($record instanceof Order) {
+            $print->kitchen($record, 'receipt', auth()->user());
+        }
+        \Filament\Notifications\Notification::make()->success()->title('Struk dikirim ke printer kasir')
+            ->body('Status pencetakan bisa dilihat di Penjualan > Antrean Cetak.')->send();
+    }
+
     public function autoPrint(): bool
     {
         return request()->boolean('print');

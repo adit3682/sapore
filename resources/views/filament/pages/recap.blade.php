@@ -1,0 +1,76 @@
+<x-filament-panels::page>
+    @php
+        $r = $this->recap();
+        $rp = fn ($v) => 'Rp '.number_format((float) $v, 0, ',', '.');
+        $qty = fn ($v) => rtrim(rtrim(number_format((float) $v, 2, ',', ''), '0'), ',');
+        $cell = 'padding:5px 8px;border-bottom:1px solid #eee';
+    @endphp
+    <style>
+        @media print {
+            body * { visibility: hidden !important; }
+            .sp-recap, .sp-recap * { visibility: visible !important; }
+            .sp-recap { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none !important; }
+        }
+    </style>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input type="date" wire:model.live="date" max="{{ today()->toDateString() }}" style="border:1px solid #d9d2c7;border-radius:8px;padding:6px 10px">
+        @if ($this->branchChoices())
+            <select wire:model.live="branchId" style="border:1px solid #d9d2c7;border-radius:8px;padding:6px 10px">
+                @foreach ($this->branchChoices() as $id => $name)
+                    <option value="{{ $id }}">{{ $name }}</option>
+                @endforeach
+            </select>
+        @endif
+        <x-filament::button color="primary" icon="heroicon-o-printer" x-on:click="window.print()">Cetak (browser)</x-filament::button>
+        <x-filament::button color="gray" icon="heroicon-o-signal" wire:click="printToPrinter">Cetak ke printer kasir</x-filament::button>
+    </div>
+
+    <div class="sp-recap" style="display:grid;gap:14px;max-width:52rem">
+        <x-filament::section :heading="'Rekap '.\Illuminate\Support\Carbon::parse($r['date'])->format('d/m/Y').($r['branch'] ? ' · '.$r['branch'] : '')">
+            <table style="width:100%;font-size:14px;border-collapse:collapse">
+                <tr><td style="{{ $cell }}">Order dibayar</td><td style="{{ $cell }};text-align:right">{{ $r['orders'] }}</td></tr>
+                <tr><td style="{{ $cell }}">Subtotal</td><td style="{{ $cell }};text-align:right">{{ $rp($r['subtotal']) }}</td></tr>
+                <tr><td style="{{ $cell }}">Pajak</td><td style="{{ $cell }};text-align:right">{{ $rp($r['tax']) }}</td></tr>
+                <tr><td style="{{ $cell }}">Service</td><td style="{{ $cell }};text-align:right">{{ $rp($r['service']) }}</td></tr>
+                <tr><td style="{{ $cell }}"><b>Penjualan</b></td><td style="{{ $cell }};text-align:right"><b>{{ $rp($r['gross']) }}</b></td></tr>
+                <tr><td style="{{ $cell }}">Retur ({{ $r['returns_count'] }})</td><td style="{{ $cell }};text-align:right">-{{ $rp($r['returns_total']) }}</td></tr>
+                <tr><td style="{{ $cell }};font-size:16px"><b>TOTAL BERSIH</b></td><td style="{{ $cell }};text-align:right;font-size:16px"><b>{{ $rp($r['net']) }}</b></td></tr>
+            </table>
+        </x-filament::section>
+
+        <x-filament::section heading="Metode bayar dan tipe pesanan">
+            <table style="width:100%;font-size:14px;border-collapse:collapse">
+                @foreach ($r['by_method'] as $x)
+                    <tr><td style="{{ $cell }}">{{ $x['label'] }} ({{ $x['count'] }})</td><td style="{{ $cell }};text-align:right">{{ $rp($x['total']) }}</td></tr>
+                @endforeach
+                <tr><td style="{{ $cell }}"><b>Tunai yang seharusnya di laci</b></td><td style="{{ $cell }};text-align:right"><b>{{ $rp($r['cash_expected']) }}</b></td></tr>
+                @foreach ($r['by_type'] as $x)
+                    <tr><td style="{{ $cell }};opacity:.8">{{ $x['label'] }} ({{ $x['count'] }})</td><td style="{{ $cell }};text-align:right;opacity:.8">{{ $rp($x['total']) }}</td></tr>
+                @endforeach
+            </table>
+        </x-filament::section>
+
+        @if ($r['items'])
+            <x-filament::section heading="Menu terjual (15 teratas)">
+                <table style="width:100%;font-size:14px;border-collapse:collapse">
+                    @foreach ($r['items'] as $x)
+                        <tr><td style="{{ $cell }}">{{ $qty($x['qty']) }}× {{ $x['name'] }}</td><td style="{{ $cell }};text-align:right">{{ $rp($x['total']) }}</td></tr>
+                    @endforeach
+                </table>
+            </x-filament::section>
+        @endif
+
+        @if ($r['stock'])
+            <x-filament::section heading="Stok menu harian">
+                <table style="width:100%;font-size:14px;border-collapse:collapse">
+                    @foreach ($r['stock'] as $x)
+                        <tr><td style="{{ $cell }}">{{ $x['name'] }}</td><td style="{{ $cell }};text-align:right">terpesan {{ $x['sold'] }} dari {{ $x['quota'] }} · sisa <b>{{ $x['left'] }}</b></td></tr>
+                    @endforeach
+                </table>
+            </x-filament::section>
+        @endif
+
+        <div style="font-size:13px;opacity:.7">Order void hari itu: {{ $r['voided'] }} · Order belum dibayar saat ini: {{ $r['open'] }}</div>
+    </div>
+</x-filament-panels::page>

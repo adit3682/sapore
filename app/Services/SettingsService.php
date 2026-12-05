@@ -87,6 +87,36 @@ class SettingsService
         return $this->tablesEnabled() && $this->get('table_required') === '1';
     }
 
+    /** Cetak struk dapur aktif? (Pengaturan > Cetak Dapur). Bawaan: tidak. */
+    public function kitchenEnabled(): bool
+    {
+        return $this->get('kitchen_print') === '1';
+    }
+
+    /** combined = satu struk makanan + minuman; split = struk terpisah per stasiun (makanan / minuman). */
+    public function kitchenMode(): string
+    {
+        return $this->get('kitchen_mode') === 'split' ? 'split' : 'combined';
+    }
+
+    /** with_receipt = ikut tercetak saat kasir mencetak struk; on_order = saat order dibuat/ditambah; manual = hanya lewat tombol. */
+    public function kitchenTrigger(): string
+    {
+        $t = (string) $this->get('kitchen_trigger');
+
+        return in_array($t, ['with_receipt', 'on_order', 'manual'], true) ? $t : 'with_receipt';
+    }
+
+    public function kitchenCopies(): int
+    {
+        return max(1, min(3, (int) ($this->get('kitchen_copies') ?: 1)));
+    }
+
+    public function kitchenShowNotes(): bool
+    {
+        return $this->get('kitchen_notes') !== '0'; // bawaan: tampil
+    }
+
     private function rate(string $key, int $fallback, ?int $branchId): string
     {
         if ($branchId) {

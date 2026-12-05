@@ -1,0 +1,244 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\OrderStatus;
+use App\Models\Order;
+use App\Models\PrintJob;
+use App\Models\Printer;
+use App\Models\User;
+use App\Support\EscPos;
+use App\Support\ReceiptText;
+use App\Support\TcpPrinterTransport;
+use Illuminate\Support\Collection;
+use Throwable;
+
+/**
+ * Antrean cetak ke printer jaringan (LAN, port 9100). Server harus berada di jaringan yang sama dengan printer.
+ * Pekerjaan cetak dikirim SETELAH respons web terkirim (tanpa worker antrean), dan semuanya tercatat di Antrean Cetak
+ * sehingga yang gagal bisa dikirim ulang. Kegagalan mencetak tidak pernah menggagalkan transaksi.
+ */
+class PrintService
+{
+    public function __construct(
+        private readonly TcpPrinterTransport $transport,
+        private readonly KitchenTicketService $tickets,
+    ) {
+    }
+
+    /**
+     * Struk dapur untuk satu order. $trigger: 'order' (order dibuat), 'receipt' (struk dicetak), 'manual' (tombol).
+     * 'order' dan 'receipt' hanya mencetak bila sesuai pengaturan dan order belum pernah dicetak ke dapur; 'manual' selalu (ditandai CETAK ULANG).
+     *
+     * @return Collection<int, PrintJob>
+     */
+    public function kitchen(Order $order, string $trigger, ?User $by = null): Collection
+    {
+        $s = app(SettingsService::class);
+        if (! $s->kitchenEnabled() || $order->status === OrderStatus::Void) {
+            return collect();
+        }
+        $want = ['receipt' => 'with_receipt', 'order' => 'on_order'][$trigger] ?? null;
+        if ($want !== null && $s->kitchenTrigger() !== $want) {
+            return collect();
+        }
+
+        $previous = PrintJob::where('order_id', $order->id)->where('kind', 'kitchen')->where('status', '!=', 'failed')->exists();
+        if ($want !== null && $previous) {
+            return collect(); // sudah pernah ke dapur; cetak ulang struk kasir tidak mengulang dapur
+        }
+
+        $order->loadMissing(['items', 'branch', 'cashier']);
+        $lines = $order->items->map(fn ($i) => ['type' => $i->item_type, 'id' => $i->item_id, 'name' => $i->name, 'qty' => $i->qty])->all();
+
+        return $this->enqueueKitchen($order, $lines, $previous ? 'CETAK ULANG' : null, $by);
+    }
+
+    /**
+     * Item yang BARU ditambahkan pada order yang sudah punya pesanan (mode "saat order dibuat").
+     *
+     * @param  array<string, float>  $before  qty sebelum perubahan, kunci "type:id"
+     * @return Collection<int, PrintJob>
+     */
+    public function kitchenAdditions(Order $order, array $before, ?User $by = null): Collection
+    {
+        $s = app(SettingsService::class);
+        if (! $s->kitchenEnabled() || $s->kitchenTrigger() !== 'on_order') {
+            return collect();
+        }
+        $order->load(['items', 'branch', 'cashier']);
+        $added = [];
+        foreach ($order->items as $i) {
+            $diff = (float) $i->qty - ($before["{$i->item_type}:{$i->item_id}"] ?? 0.0);
+            if ($diff > 0.0001) {
+                $added[] = ['type' => $i->item_type, 'id' => $i->item_id, 'name' => $i->name, 'qty' => $diff];
+            }
+        }
+
+        return $added ? $this->enqueueKitchen($order, $added, 'TAMBAHAN', $by) : collect();
+    }
+
+    /** Struk kasir (order/retur) ke printer peran "Kasir". Null bila cabang belum punya printer kasir aktif. */
+    public function receiptFromData(array $data, int $branchId, ?int $orderId, ?User $by = null): ?PrintJob
+    {
+        $printer = $this->printerFor($branchId, 'cashier');
+        if (! $printer) {
+            return null;
+        }
+        $data['paper'] = $printer->paper;
+        $text = ReceiptText::format($data);
+
+        return $this->create($branchId, $printer, 'cashier', $orderId, 'receipt',
+            ($data['kind'] ?? 'order') === 'return' ? "Struk retur {$data['number']}" : "Struk {$data['number']}",
+            $text, EscPos::fromText($text, EscPos::widthFor($printer->paper))->bytes(), $by);
+    }
+
+    public function receipt(Order $order, ?User $by = null): ?PrintJob
+    {
+        return $this->receiptFromData(app(ReceiptService::class)->build($order), $order->branch_id, $order->id, $by);
+    }
+
+    public function recap(int $branchId, string $date, ?User $by = null): ?PrintJob
+    {
+        $printer = $this->printerFor($branchId, 'cashier');
+        if (! $printer) {
+            return null;
+        }
+        $recap = app(RecapService::class);
+        $text = $recap->text($recap->daily($branchId, $date), EscPos::widthFor($printer->paper));
+
+        return $this->create($branchId, $printer, 'cashier', null, 'recap', "Rekap harian {$date}",
+            $text, EscPos::fromText($text, EscPos::widthFor($printer->paper))->bytes(), $by);
+    }
+
+    /** Cetak uji; dikirim langsung (sinkron) supaya hasilnya bisa langsung ditampilkan. */
+    public function test(Printer $printer, ?User $by = null): PrintJob
+    {
+        $text = implode("\n", ['SAPORE Kasir', str_repeat('-', EscPos::widthFor($printer->paper)), 'Tes printer: '.$printer->name,
+            'Peran: '.(Printer::ROLES[$printer->role] ?? $printer->role), now()->format('d/m/Y H:i'), 'Teks ini harus rapi dan tidak terpotong.']);
+        $job = $this->create($printer->branch_id, $printer, $printer->role, null, 'test', "Tes {$printer->name}",
+            $text, EscPos::fromText($text, EscPos::widthFor($printer->paper))->bytes(), $by, deferred: false);
+
+        return $this->send($job);
+    }
+
+    public function send(PrintJob $job): PrintJob
+    {
+        $job->refresh();
+        if ($job->status === 'done') {
+            return $job;
+        }
+        $printer = $job->printer ?? ($job->role ? $this->printerFor($job->branch_id, $job->role) : null);
+        if (! $printer || ! $printer->is_active) {
+            $job->update(['status' => 'failed', 'last_error' => 'Belum ada printer aktif untuk peran ini.']);
+
+            return $job;
+        }
+
+        $job->update(['printer_id' => $printer->id, 'attempts' => $job->attempts + 1]);
+        try {
+            $this->transport->send($printer->host, $printer->port, (string) base64_decode($job->payload, true));
+            $job->update(['status' => 'done', 'printed_at' => now(), 'last_error' => null]);
+        } catch (Throwable $e) {
+            $job->update(['status' => 'failed', 'last_error' => mb_substr($e->getMessage(), 0, 255)]);
+        }
+
+        return $job;
+    }
+
+    /** Pilih printer aktif untuk peran; peran dapur punya cadangan (mis. makanan -> gabungan). */
+    public function printerFor(int $branchId, string $role): ?Printer
+    {
+        $prefs = match ($role) {
+            'kitchen_food' => ['kitchen_food', 'kitchen_all'],
+            'kitchen_drink' => ['kitchen_drink', 'kitchen_all'],
+            'kitchen_all' => ['kitchen_all', 'kitchen_food', 'kitchen_drink'],
+            default => [$role],
+        };
+        $all = Printer::where('branch_id', $branchId)->where('is_active', true)->whereIn('role', $prefs)->orderBy('id')->get();
+        foreach ($prefs as $r) {
+            if ($p = $all->firstWhere('role', $r)) {
+                return $p;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<int, array{type: string, id: int|string, name: string, qty: int|float|string}>  $lines
+     * @return Collection<int, PrintJob>
+     */
+    private function enqueueKitchen(Order $order, array $lines, ?string $label, ?User $by): Collection
+    {
+        $s = app(SettingsService::class);
+        $stations = $this->tickets->stations($lines);
+
+        $groups = [];
+        if ($s->kitchenMode() === 'split') {
+            foreach (['food' => 'DAPUR', 'drink' => 'MINUMAN'] as $st => $title) {
+                if ($stations[$st]) {
+                    $groups[] = ['role' => "kitchen_{$st}", 'title' => $title, 'lines' => $stations[$st]];
+                }
+            }
+        } else {
+            $all = array_merge($stations['food'], $stations['drink']);
+            if ($all) {
+                $groups[] = ['role' => 'kitchen_all', 'title' => 'DAPUR', 'lines' => $all];
+            }
+        }
+
+        $jobs = collect();
+        foreach ($groups as $g) {
+            $printer = $this->printerFor($order->branch_id, $g['role']);
+            [$bytes, $plain] = $this->tickets->render(
+                $order, $g['title'], $g['lines'], $label,
+                EscPos::widthFor($printer?->paper ?? 80), $s->kitchenCopies(), $s->kitchenShowNotes(),
+            );
+            $jobs->push($this->create($order->branch_id, $printer, $g['role'], $order->id, 'kitchen',
+                "{$g['title']} {$order->number}".($label ? " ({$label})" : ''), $plain, $bytes, $by, deferred: false));
+        }
+        $this->dispatch($jobs->filter(fn ($j) => $j->status === 'pending'));
+
+        return $jobs;
+    }
+
+    private function create(int $branchId, ?Printer $printer, string $role, ?int $orderId, string $kind, string $title,
+        string $content, string $bytes, ?User $by, bool $deferred = true): PrintJob
+    {
+        $job = PrintJob::create([
+            'branch_id' => $branchId, 'printer_id' => $printer?->id, 'order_id' => $orderId, 'kind' => $kind, 'role' => $role,
+            'title' => mb_substr($title, 0, 140), 'content' => $content, 'payload' => base64_encode($bytes),
+            'status' => $printer ? 'pending' : 'failed',
+            'last_error' => $printer ? null : 'Belum ada printer aktif untuk peran ini.',
+            'created_by' => $by?->id,
+        ]);
+        if ($deferred && $printer) {
+            $this->dispatch(collect([$job]));
+        }
+
+        return $job;
+    }
+
+    /** @param Collection<int, PrintJob> $jobs */
+    private function dispatch(Collection $jobs): void
+    {
+        if ($jobs->isEmpty()) {
+            return;
+        }
+        $run = function () use ($jobs) {
+            foreach ($jobs as $job) {
+                try {
+                    $this->send($job);
+                } catch (Throwable $e) {
+                    report($e);
+                }
+            }
+        };
+        if (app()->runningInConsole()) {
+            $run(); // artisan/test: langsung
+        } else {
+            app()->terminating($run); // web: sesudah respons terkirim ke browser/aplikasi
+        }
+    }
+}

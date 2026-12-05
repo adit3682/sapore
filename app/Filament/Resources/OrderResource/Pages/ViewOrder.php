@@ -25,6 +25,15 @@ class ViewOrder extends ViewRecord
     {
         return [
             $this->receiptAction(),
+            Actions\Action::make('kitchen')->label('Cetak ke Dapur')->icon('heroicon-o-fire')->color('gray')
+                ->visible(fn () => app(\App\Services\SettingsService::class)->kitchenEnabled() && $this->record->status !== OrderStatus::Void)
+                ->action(function () {
+                    $jobs = app(\App\Services\PrintService::class)->kitchen($this->record, 'manual', auth()->user());
+                    $jobs->isEmpty()
+                        ? Notification::make()->warning()->title('Tidak ada yang dicetak')->send()
+                        : Notification::make()->success()->title($jobs->count().' struk dapur dikirim')
+                            ->body('Status pencetakan ada di Penjualan > Antrean Cetak.')->send();
+                }),
             $this->returnAction(),
             Actions\Action::make('openInPos')->label('Buka di Kasir')->icon('heroicon-o-computer-desktop')
                 ->visible(fn () => Access::can(auth()->user(), 'pos', 'create') && $this->record->status === OrderStatus::Open)

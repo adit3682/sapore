@@ -129,6 +129,21 @@ class OrderController extends Controller
         return response()->json(['data' => $receipts->buildReturn($return)]);
     }
 
+    /**
+     * Cetak struk dapur untuk order ini. ?trigger=receipt dipanggil aplikasi kasir setelah mencetak struk (hanya mencetak bila
+     * pengaturan "ikut tercetak saat struk dicetak" aktif dan order belum pernah ke dapur); tanpa parameter = tombol manual.
+     */
+    public function printKitchen(OrderActionRequest $request, string $uuid, \App\Services\PrintService $print): JsonResponse
+    {
+        $order = $this->find($request, $uuid);
+        $jobs = $print->kitchen($order, $request->query('trigger') === 'receipt' ? 'receipt' : 'manual', $request->user());
+
+        return response()->json([
+            'printed' => $jobs->isNotEmpty(),
+            'jobs' => $jobs->map(fn ($j) => ['id' => $j->id, 'title' => $j->title, 'status' => $j->status])->values(),
+        ]);
+    }
+
     private function find(Request $request, string $uuid): Order
     {
         return Order::with(['items', 'returns.items'])->where('uuid', $uuid)

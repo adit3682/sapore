@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Category extends Model
 {
-    protected $fillable = ['name', 'type', 'parent_id'];
+    protected $fillable = ['name', 'type', 'parent_id', 'station'];
 
     public function parent(): BelongsTo
     {

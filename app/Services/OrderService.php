@@ -134,7 +134,7 @@ class OrderService
 
         $calc = $this->calculate($lines, $branchId);
 
-        return DB::transaction(function () use ($header, $calc, $cashier, $branchId) {
+        $created = DB::transaction(function () use ($header, $calc, $cashier, $branchId) {
             $header = app(TableService::class)->resolve($header, $branchId); // aturan meja (bila diaktifkan)
             $order = Order::create([
                 'uuid' => $header['uuid'] ?? null,
@@ -154,6 +154,11 @@ class OrderService
 
             return $order;
         });
+
+        // struk dapur bila pengaturan "saat order dibuat"; kegagalan cetak tidak boleh menggagalkan order
+        rescue(fn () => app(PrintService::class)->kitchen($created, 'order', $cashier), report: true);
+
+        return $created;
     }
 
     /** Ganti isi order yang masih Open (dipakai saat order tersimpan dilanjutkan di kasir). */
@@ -163,8 +168,9 @@ class OrderService
             throw new InvalidArgumentException('Order harus berisi minimal satu item.');
         }
         $calc = $this->calculate($lines, $order->branch_id);
+        $before = $order->items()->get()->mapWithKeys(fn ($i) => ["{$i->item_type}:{$i->item_id}" => (float) $i->qty])->all();
 
-        return DB::transaction(function () use ($order, $calc, $header) {
+        $updated = DB::transaction(function () use ($order, $calc, $header) {
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
             $this->assertOpen($order);
 
@@ -191,6 +197,11 @@ class OrderService
 
             return $this->fill($order, $calc);
         });
+
+        // item tambahan ke dapur (hanya pengaturan "saat order dibuat")
+        rescue(fn () => app(PrintService::class)->kitchenAdditions($updated, $before), report: true);
+
+        return $updated;
     }
 
     /**

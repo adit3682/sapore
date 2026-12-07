@@ -52,7 +52,7 @@ class PrinterResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $q) => $q->with('branch'))
+            ->modifyQueryUsing(fn (Builder $query) => $query->with('branch'))
             ->columns([
                 Tables\Columns\TextColumn::make('name')->label('Printer')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('role')->label('Peran')->badge()

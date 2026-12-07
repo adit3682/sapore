@@ -54,7 +54,7 @@ class DailyMenuStockResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $q) => $q->with(['menu', 'branch']))
+            ->modifyQueryUsing(fn (Builder $query) => $query->with(['menu', 'branch']))
             ->columns([
                 Tables\Columns\TextColumn::make('stock_date')->label('Tanggal')->date('d M Y')->sortable(),
                 Tables\Columns\TextColumn::make('branch.name')->label('Cabang'),

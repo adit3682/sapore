@@ -38,7 +38,7 @@ class PrintJobResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $q) => $q->with('printer'))
+            ->modifyQueryUsing(fn (Builder $query) => $query->with('printer'))
             ->columns([
                 Tables\Columns\TextColumn::make('created_at')->label('Waktu')->dateTime('d M H:i:s')->sortable(),
                 Tables\Columns\TextColumn::make('kind')->label('Jenis')->badge()->formatStateUsing(fn (string $state) => self::KINDS[$state] ?? $state),

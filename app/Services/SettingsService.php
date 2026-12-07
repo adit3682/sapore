@@ -75,10 +75,18 @@ class SettingsService
         ];
     }
 
-    /** Manajemen meja aktif? (Pengaturan Usaha). Bawaan: tidak. */
+    /**
+     * Manajemen meja aktif? Otomatis aktif begitu sudah ada meja aktif (Penjualan > Meja), kecuali dimatikan
+     * secara sadar di Pengaturan Usaha. Setelah diatur di sana, pilihan itu yang dipakai.
+     */
     public function tablesEnabled(): bool
     {
-        return $this->get('table_management') === '1';
+        $v = $this->get('table_management');
+        if ($v === '1' || $v === '0') {
+            return $v === '1';
+        }
+
+        return \App\Models\DiningTable::where('is_active', true)->exists();
     }
 
     /** Dine In wajib memilih meja. Hanya bermakna bila manajemen meja aktif. */

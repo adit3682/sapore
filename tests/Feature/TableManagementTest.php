@@ -60,14 +60,33 @@ class TableManagementTest extends TestCase
         );
     }
 
-    public function test_feature_off_ignores_table_and_keeps_free_text_label(): void
+    public function test_explicitly_disabled_ignores_table_and_keeps_free_text_label(): void
     {
+        app(SettingsService::class)->setMany(['table_management' => '0']);
         $t = $this->table('Meja 1');
         $order = $this->order(['dining_table_id' => $t->id, 'table_label' => 'Teras']);
 
         $this->assertNull($order->dining_table_id);
         $this->assertSame('Teras', $order->table_label);
         $this->assertFalse(app(SettingsService::class)->tablesEnabled());
+    }
+
+    public function test_feature_turns_on_by_itself_once_tables_exist(): void
+    {
+        $s = app(SettingsService::class);
+        $this->assertFalse($s->tablesEnabled(), 'belum ada meja: kasir tetap memakai teks bebas');
+
+        $t = $this->table('Meja 1');
+        $this->assertTrue($s->tablesEnabled(), 'ada meja aktif: otomatis aktif tanpa menyentuh pengaturan');
+        $order = $this->order(['dining_table_id' => $t->id]);
+        $this->assertSame($order->id, $t->fresh()->openOrder?->id, 'status terisi otomatis');
+
+        $t->update(['is_active' => false]);
+        $this->assertFalse($s->tablesEnabled(), 'semua meja ditutup: kembali ke teks bebas');
+
+        $t->update(['is_active' => true]);
+        $s->setMany(['table_management' => '0']);
+        $this->assertFalse($s->tablesEnabled(), 'dimatikan sadar: pilihan itu menang');
     }
 
     public function test_selected_table_sets_label_and_is_occupied_until_paid(): void
@@ -213,20 +232,53 @@ class TableManagementTest extends TestCase
         $this->assertFalse($s->tableRequired(), 'wajib pilih meja tidak berlaku bila manajemen meja mati');
     }
 
-    public function test_management_pages_and_access(): void
+    public function test_access_matrix_for_tables(): void
     {
         $this->assertTrue(Access::can($this->cashier, 'tables', 'view'));
         $this->assertFalse(Access::can($this->cashier, 'tables', 'create'));
         $owner = User::where('email', 'owner@sapore.test')->firstOrFail();
         $this->assertTrue(Access::can($owner, 'tables', 'delete'));
+    }
 
+    public function test_management_page_lists_tables(): void
+    {
         $this->enable();
         $t = $this->table('Meja 1');
-        $this->order(['dining_table_id' => $t->id]);
+        $owner = User::where('email', 'owner@sapore.test')->firstOrFail();
 
-        Livewire::actingAs($owner)->test(ManageDiningTables::class)->assertSuccessful()->assertCanSeeTableRecords([$t])
+        Livewire::actingAs($owner)->test(ManageDiningTables::class)->assertSuccessful()->assertCanSeeTableRecords([$t]);
+    }
+
+    public function test_management_page_renders_an_occupied_table(): void
+    {
+        $this->enable();
+        $t = $this->table('Meja 1');
+        $order = $this->order(['dining_table_id' => $t->id]);
+        $owner = User::where('email', 'owner@sapore.test')->firstOrFail();
+
+        Livewire::actingAs($owner)->test(ManageDiningTables::class)->assertSuccessful()
+            ->assertCanSeeTableRecords([$t])->assertSee($order->number);
+    }
+
+    public function test_bulk_action_creates_missing_tables(): void
+    {
+        $this->enable();
+        $this->table('Meja 1');
+        $owner = User::where('email', 'owner@sapore.test')->firstOrFail();
+
+        Livewire::actingAs($owner)->test(ManageDiningTables::class)
             ->callAction('bulk', ['branch_id' => $this->cashier->branch_id, 'prefix' => 'Meja ', 'start' => 1, 'count' => 3, 'area' => 'Indoor', 'capacity' => 4]);
+
         $this->assertSame(3, DiningTable::count(), 'Meja 1 sudah ada (dilewati), Meja 2 dan 3 dibuat');
+    }
+
+    public function test_board_page_shows_tables(): void
+    {
+        $this->enable();
+        $t = $this->table('Meja 1');
+        $this->table('Meja 3');
+        $this->order(['dining_table_id' => $t->id]);
+        $owner = User::where('email', 'owner@sapore.test')->firstOrFail();
 
         Livewire::actingAs($owner)->test(TableBoard::class)->set('branchId', $this->cashier->branch_id)
             ->assertSuccessful()->assertSee('Meja 1')->assertSee('Meja 3');

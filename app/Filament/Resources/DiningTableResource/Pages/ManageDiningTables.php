@@ -3,7 +3,6 @@
 namespace App\Filament\Resources\DiningTableResource\Pages;
 
 use App\Filament\Resources\DiningTableResource;
-use App\Filament\Support\FixesTableSummaryQuery;
 use App\Models\DiningTable;
 use App\Services\SettingsService;
 use App\Support\Access;
@@ -15,15 +14,13 @@ use Illuminate\Contracts\Support\Htmlable;
 
 class ManageDiningTables extends ManageRecords
 {
-    use FixesTableSummaryQuery;
-
     protected static string $resource = DiningTableResource::class;
 
     public function getSubheading(): string|Htmlable|null
     {
         return app(SettingsService::class)->tablesEnabled()
             ? null
-            : 'Manajemen meja belum aktif: kasir belum memakai daftar ini. Aktifkan di Pengaturan > Pengaturan Usaha.';
+            : 'Manajemen meja dimatikan di Pengaturan > Pengaturan Usaha, jadi kasir memakai kolom ketik bebas. Nyalakan lagi di sana, atau hapus pengaturannya dengan menyimpan toggle "Aktifkan manajemen meja" dalam keadaan hidup.';
     }
 
     protected function getHeaderActions(): array

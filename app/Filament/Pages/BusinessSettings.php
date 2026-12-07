@@ -73,7 +73,8 @@ class BusinessSettings extends Page
             Forms\Components\Section::make('Manajemen meja')
                 ->description('Bila aktif, kasir memilih meja untuk pesanan Dine In. Satu meja hanya boleh punya satu order yang belum dibayar. Daftar meja diatur di Penjualan > Meja.')
                 ->schema([
-                    Forms\Components\Toggle::make('table_management')->label('Aktifkan manajemen meja')->live(),
+                    Forms\Components\Toggle::make('table_management')->label('Aktifkan manajemen meja')->live()
+                        ->helperText('Otomatis menyala begitu sudah ada meja di Penjualan > Meja. Matikan hanya bila restoran tidak memakai nomor meja.'),
                     Forms\Components\Toggle::make('table_required')->label('Dine In wajib memilih meja')
                         ->visible(fn (\Filament\Forms\Get $get) => (bool) $get('table_management')),
                 ]),

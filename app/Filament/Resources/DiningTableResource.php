@@ -49,25 +49,24 @@ class DiningTableResource extends Resource
             Forms\Components\TextInput::make('area')->label('Area')->maxLength(40)->placeholder('Indoor, Outdoor, VIP, Lantai 2'),
             Forms\Components\TextInput::make('capacity')->label('Kapasitas (kursi)')->numeric()->integer()->required()
                 ->minValue(1)->maxValue(100)->default(4),
-            Forms\Components\Toggle::make('is_active')->label('Aktif')->default(true)
-                ->helperText('Meja nonaktif tidak muncul di kasir (mis. sedang diperbaiki).'),
+            Forms\Components\Toggle::make('is_active')->label('Tersedia untuk kasir')->default(true)
+                ->helperText('Matikan HANYA bila meja ditutup (rusak/direnovasi). Kosong atau terisi tidak diatur di sini: itu otomatis mengikuti order di kasir.'),
         ])->columns(2);
     }
 
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $q) => $q->with(['branch', 'openOrder']))
             ->columns([
                 Tables\Columns\TextColumn::make('name')->label('Meja')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('area')->label('Area')->placeholder('-')->sortable(),
                 Tables\Columns\TextColumn::make('capacity')->label('Kursi')->alignEnd(),
                 Tables\Columns\TextColumn::make('branch.name')->label('Cabang'),
-                Tables\Columns\TextColumn::make('state')->label('Status')->badge()
+                Tables\Columns\TextColumn::make('state')->label('Status (otomatis)')->badge()
                     ->state(fn (DiningTable $r) => ! $r->is_active ? 'Nonaktif' : ($r->openOrder ? 'Terisi' : 'Kosong'))
                     ->color(fn (string $state) => match ($state) {'Terisi' => 'warning', 'Nonaktif' => 'gray', default => 'success'})
                     ->description(fn (DiningTable $r) => $r->openOrder?->number),
-                Tables\Columns\ToggleColumn::make('is_active')->label('Aktif')
+                Tables\Columns\ToggleColumn::make('is_active')->label('Tersedia')->tooltip('Tutup meja (rusak/renovasi). Bukan status terisi.')
                     ->disabled(fn () => ! Access::can(auth()->user(), 'tables', 'update')),
             ])
             ->filters([
@@ -79,7 +78,8 @@ class DiningTableResource extends Resource
                 Tables\Actions\EditAction::make(),
                 Tables\Actions\DeleteAction::make(),
             ])
-            ->defaultSort('name');
+            ->defaultSort('name')
+            ->poll('10s'); // status terisi/kosong ikut berubah tanpa memuat ulang
     }
 
     public static function getPages(): array

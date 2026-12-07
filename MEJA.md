@@ -12,11 +12,12 @@ php artisan optimize:clear      # di server: lalu php artisan config:cache dan r
 Paket ini mengubah `routes/api.php` (rute `GET /api/v1/tables`). Bila rute Anda sudah diubah sendiri, tambahkan baris itu secara manual.
 File lama yang tertimpa (tambalan kecil): `OrderService`, `Order`, `SettingsService`, `Access`, `BusinessSettings`, `PosPage` + `pos.blade.php`,
 `StoreOrderRequest`, `OrderResource` (API), `routes/api.php`. Paket Stok Harian dan Log Login boleh dipasang lebih dulu; urutan bebas
-untuk ketiga paket (Stok Harian dan Log Login sudah disesuaikan dan memuat versi terbaru file bersama ini).
+untuk paket yang `Access.php`-nya sudah menyertakan semua izin (paket ini yang terbaru: pasang paling akhir).
 
 ## Cara memakai
-1. **Pengaturan > Pengaturan Usaha > Manajemen meja**: aktifkan, dan (opsional) "Dine In wajib memilih meja". Bawaan: mati, perilaku lama tidak berubah.
-2. **Penjualan > Meja**: tambah meja per cabang (nama, area, kapasitas, aktif) atau **Buat banyak meja** (mis. Meja 1 sampai Meja 20).
+1. **Penjualan > Meja**: tambah meja. Begitu ada meja aktif, manajemen meja **otomatis menyala** (kasir memilih meja dari daftar, tidak mengetik, dan status terisi/kosong berubah sendiri).
+   Di **Pengaturan > Pengaturan Usaha > Manajemen meja** Anda bisa mematikannya dengan sadar, atau mengaktifkan "Dine In wajib memilih meja".
+2. Isi daftar meja per cabang (nama, area, kapasitas, aktif) atau **Buat banyak meja** (mis. Meja 1 sampai Meja 20).
 3. **Kasir**: untuk Dine In muncul pilihan meja (hanya yang kosong, plus meja order yang sedang dibuka). Take Away tidak memakai meja.
 4. **Penjualan > Status Meja**: denah ringkas kosong/terisi, diperbarui otomatis tiap 15 detik. Klik meja terisi untuk melanjutkan ordernya,
    klik meja kosong untuk membuka kasir dengan meja itu sudah terpilih.
@@ -31,4 +32,5 @@ untuk ketiga paket (Stok Harian dan Log Login sudah disesuaikan dan memuat versi
 
 ## Batasan
 - Belum ada reservasi, gabung/pisah bagian pesanan antar meja, atau denah visual yang bisa digeser.
+- Kolom **Tersedia** di daftar Meja hanya untuk menutup meja (rusak/renovasi), bukan status terisi. Status **terisi/kosong** otomatis dan diperbarui tiap 10 detik.
 - Meja tidak otomatis "kotor/perlu dibersihkan" setelah dibayar; langsung dianggap kosong.

@@ -2,6 +2,8 @@
 
 namespace App\Filament\Resources\DiningTableResource\Pages;
 
+use App\Filament\Support\FixesTableSummaryQuery;
+
 use App\Filament\Resources\DiningTableResource;
 use App\Models\DiningTable;
 use App\Services\SettingsService;
@@ -14,6 +16,8 @@ use Illuminate\Contracts\Support\Htmlable;
 
 class ManageDiningTables extends ManageRecords
 {
+    use FixesTableSummaryQuery;
+
     protected static string $resource = DiningTableResource::class;
 
     public function getSubheading(): string|Htmlable|null

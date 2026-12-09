@@ -52,15 +52,31 @@ class TableBoard extends Page
             ->groupBy(fn ($t) => $t->area ?: 'Tanpa area')->all();
     }
 
-    /** @return array{total: int, occupied: int, free: int} */
+    /** @return array{total: int, free: int, open: int, seated: int} */
     public function counts(): array
     {
         $all = collect($this->groups())->flatten();
 
         return [
             'total' => $all->count(),
-            'occupied' => $all->filter(fn ($t) => $t->openOrder !== null)->count(),
-            'free' => $all->filter(fn ($t) => $t->openOrder === null)->count(),
+            'free' => $all->filter(fn ($t) => $t->occupancy() === 'free')->count(),
+            'open' => $all->filter(fn ($t) => $t->occupancy() === 'open')->count(),
+            'seated' => $all->filter(fn ($t) => $t->occupancy() === 'seated')->count(),
         ];
+    }
+
+    /** Pelanggan sudah pergi: kosongkan meja (melepas order yang sudah dibayar). */
+    public function releaseTable(int $id): void
+    {
+        abort_unless(Access::can(auth()->user(), 'table_status', 'update'), 403);
+        $scope = Access::branchScope(auth()->user());
+        $table = \App\Models\DiningTable::when($scope !== null, fn ($q) => $q->where('branch_id', $scope))->findOrFail($id);
+
+        try {
+            app(TableService::class)->release($table, auth()->user());
+            \Filament\Notifications\Notification::make()->success()->title("{$table->name} dikosongkan")->send();
+        } catch (\RuntimeException $e) {
+            \Filament\Notifications\Notification::make()->warning()->title('Meja belum bisa dikosongkan')->body($e->getMessage())->send();
+        }
     }
 }

@@ -22,6 +22,17 @@ untuk paket yang `Access.php`-nya sudah menyertakan semua izin (paket ini yang t
 4. **Penjualan > Status Meja**: denah ringkas kosong/terisi, diperbarui otomatis tiap 15 detik. Klik meja terisi untuk melanjutkan ordernya,
    klik meja kosong untuk membuka kasir dengan meja itu sudah terpilih.
 
+## Meja tetap terisi setelah dibayar
+Tombol **Bayar** di kasir langsung melunasi order, jadi bila meja hanya dianggap terisi selama order belum dibayar, pelanggan yang bayar di depan
+tidak pernah membuat meja terisi. Karena itu ada tiga keadaan:
+- **Kosong** (hijau), **Menunggu bayar** (oranye: ada order belum dibayar), **Terisi** (kuning: sudah dibayar, pelanggan masih duduk).
+- Meja Terisi kembali Kosong lewat tombol **Kosongkan** (papan Status Meja, daftar Meja, dan app kasir), atau otomatis N menit setelah dibayar.
+- Pengaturan di **Pengaturan Usaha > Manajemen meja > Meja kosong kembali**: *Tetap terisi sampai dikosongkan* (bawaan) atau *Kosong otomatis begitu order dibayar*
+  (untuk restoran yang membayar di belakang), serta *Kosongkan otomatis setelah N menit* (0 = hanya manual).
+- Meja Terisi tetap bisa dipilih untuk **tambah pesanan**; meja Menunggu bayar tidak. Meja dengan order belum dibayar tidak bisa dikosongkan (bayar atau void dulu).
+- Void tidak pernah menahan meja. Aksi Kosongkan dibatasi oleh hak akses (Owner, Manager, Kasir).
+- Pasang migrasi baru: `php artisan migrate` (menambah `orders.table_released_at`).
+
 ## Aturan
 - Satu meja hanya boleh punya satu order Open. Meja kosong lagi saat order dibayar atau di-void; menambah pesanan = ubah order yang sama.
 - Pindah meja: ubah pilihan meja pada order tersimpan, lalu simpan.

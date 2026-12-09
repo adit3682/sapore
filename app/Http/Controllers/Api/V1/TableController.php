@@ -30,10 +30,27 @@ class TableController extends Controller
                 'name' => $t->name,
                 'area' => $t->area,
                 'capacity' => $t->capacity,
-                'occupied' => $t->openOrder !== null,
-                'order_uuid' => $t->openOrder?->uuid,
-                'order_number' => $t->openOrder?->number,
+                'occupied' => $t->heldOrder !== null,
+                'state' => $t->occupancy(), // free | open (belum dibayar, tidak bisa dipilih) | seated (sudah dibayar, masih terisi)
+                'selectable' => $t->occupancy() !== 'open',
+                'order_uuid' => $t->heldOrder?->uuid,
+                'order_number' => $t->heldOrder?->number,
             ])->values(),
         ]);
+    }
+
+    /** Kosongkan meja yang sudah dibayar (pelanggan pergi). 422 bila masih ada order belum dibayar. */
+    public function release(OrderActionRequest $request, int $id): JsonResponse
+    {
+        abort_unless(\App\Support\Access::can($request->user(), 'table_status', 'update'), 403);
+        $table = \App\Models\DiningTable::where('branch_id', $request->user()->branch_id)->findOrFail($id);
+
+        try {
+            $n = app(TableService::class)->release($table, $request->user());
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['released' => $n]);
     }
 }

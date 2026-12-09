@@ -54,6 +54,9 @@ final class Access
                 'owner' => ['view', 'update'], 'manager' => ['view', 'update'], 'cashier' => ['view', 'update'], 'chef' => ['view'],
             ],
             'recap' => ['owner' => ['view'], 'manager' => ['view'], 'cashier' => ['view']], // Rekap Harian
+            'table_status' => [ // mengosongkan meja yang sudah dibayar
+                'owner' => ['view', 'update'], 'manager' => ['view', 'update'], 'cashier' => ['view', 'update'], 'chef' => ['view'],
+            ],
             'tables' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r, 'cashier' => $r], // Manajemen Meja
             'daily_stock' => [ // Stok Menu Harian: kuota porsi per hari
                 'owner' => $crud, 'manager' => $crud, 'chef' => ['view', 'create', 'update'], 'cashier' => $r,

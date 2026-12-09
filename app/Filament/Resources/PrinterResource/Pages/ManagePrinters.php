@@ -2,8 +2,9 @@
 
 namespace App\Filament\Resources\PrinterResource\Pages;
 
-use App\Filament\Resources\PrinterResource;
 use App\Filament\Support\FixesTableSummaryQuery;
+
+use App\Filament\Resources\PrinterResource;
 use Filament\Actions;
 use Filament\Resources\Pages\ManageRecords;
 

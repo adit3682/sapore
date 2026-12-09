@@ -50,7 +50,7 @@ class DiningTableResource extends Resource
             Forms\Components\TextInput::make('capacity')->label('Kapasitas (kursi)')->numeric()->integer()->required()
                 ->minValue(1)->maxValue(100)->default(4),
             Forms\Components\Toggle::make('is_active')->label('Tersedia untuk kasir')->default(true)
-                ->helperText('Matikan HANYA bila meja ditutup (rusak/direnovasi). Kosong atau terisi tidak diatur di sini: itu otomatis mengikuti order di kasir.'),
+                ->helperText('Matikan HANYA bila meja ditutup (rusak/direnovasi). Kosong atau terisi tidak diatur di sini: itu otomatis mengikuti order di kasir (dan tombol Kosongkan setelah pelanggan pergi).'),
         ])->columns(2);
     }
 
@@ -63,9 +63,9 @@ class DiningTableResource extends Resource
                 Tables\Columns\TextColumn::make('capacity')->label('Kursi')->alignEnd(),
                 Tables\Columns\TextColumn::make('branch.name')->label('Cabang'),
                 Tables\Columns\TextColumn::make('state')->label('Status (otomatis)')->badge()
-                    ->state(fn (DiningTable $r) => ! $r->is_active ? 'Nonaktif' : ($r->openOrder ? 'Terisi' : 'Kosong'))
-                    ->color(fn (string $state) => match ($state) {'Terisi' => 'warning', 'Nonaktif' => 'gray', default => 'success'})
-                    ->description(fn (DiningTable $r) => $r->openOrder?->number),
+                    ->state(fn (DiningTable $r) => ! $r->is_active ? 'Nonaktif' : match ($r->occupancy()) {'open' => 'Menunggu bayar', 'seated' => 'Terisi', default => 'Kosong'})
+                    ->color(fn (string $state) => match ($state) {'Menunggu bayar' => 'warning', 'Terisi' => 'danger', 'Nonaktif' => 'gray', default => 'success'})
+                    ->description(fn (DiningTable $r) => $r->heldOrder?->number),
                 Tables\Columns\ToggleColumn::make('is_active')->label('Tersedia')->tooltip('Tutup meja (rusak/renovasi). Bukan status terisi.')
                     ->disabled(fn () => ! Access::can(auth()->user(), 'tables', 'update')),
             ])
@@ -75,6 +75,13 @@ class DiningTableResource extends Resource
                 Tables\Filters\TernaryFilter::make('is_active')->label('Aktif'),
             ])
             ->actions([
+                Tables\Actions\Action::make('release')->label('Kosongkan')->icon('heroicon-o-arrow-uturn-left')->color('gray')
+                    ->visible(fn (DiningTable $r) => $r->occupancy() === 'seated' && Access::can(auth()->user(), 'table_status', 'update'))
+                    ->requiresConfirmation()->modalDescription('Pelanggan sudah pergi? Meja akan kembali berstatus Kosong.')
+                    ->action(function (DiningTable $record) {
+                        app(\App\Services\TableService::class)->release($record, auth()->user());
+                        \Filament\Notifications\Notification::make()->success()->title("{$record->name} dikosongkan")->send();
+                    }),
                 Tables\Actions\EditAction::make(),
                 Tables\Actions\DeleteAction::make(),
             ])

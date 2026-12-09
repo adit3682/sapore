@@ -89,6 +89,21 @@ class SettingsService
         return \App\Models\DiningTable::where('is_active', true)->exists();
     }
 
+    /**
+     * Kapan meja kosong lagi: 'manual' = tetap terisi setelah dibayar sampai dikosongkan (bayar di depan, bawaan);
+     * 'on_payment' = kosong begitu order dibayar (bayar di belakang).
+     */
+    public function tableRelease(): string
+    {
+        return $this->get('table_release') === 'on_payment' ? 'on_payment' : 'manual';
+    }
+
+    /** Mode manual: kosongkan otomatis N menit setelah dibayar. 0 = hanya manual. */
+    public function tableReleaseMinutes(): int
+    {
+        return max(0, min(720, (int) $this->get('table_release_minutes')));
+    }
+
     /** Dine In wajib memilih meja. Hanya bermakna bila manajemen meja aktif. */
     public function tableRequired(): bool
     {

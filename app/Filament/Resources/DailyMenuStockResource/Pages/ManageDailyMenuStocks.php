@@ -2,8 +2,9 @@
 
 namespace App\Filament\Resources\DailyMenuStockResource\Pages;
 
-use App\Filament\Resources\DailyMenuStockResource;
 use App\Filament\Support\FixesTableSummaryQuery;
+
+use App\Filament\Resources\DailyMenuStockResource;
 use App\Models\DailyMenuStock;
 use App\Services\DailyStockService;
 use App\Support\Access;

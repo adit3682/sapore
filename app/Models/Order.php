@@ -10,13 +10,14 @@ use Illuminate\Support\Str;
 
 class Order extends Model
 {
-    protected $fillable = ['dining_table_id', 
+    protected $fillable = ['dining_table_id', 'table_released_at', 
         'uuid', 'number', 'branch_id', 'cashier_id', 'order_type', 'table_label', 'status',
         'subtotal', 'tax_rate', 'tax_amount', 'service_rate', 'service_amount', 'total',
         'payment_method', 'amount_paid', 'change_amount', 'refunded_total', 'paid_at', 'notes',
     ];
 
     protected $casts = [
+        'table_released_at' => 'datetime',
         'status' => OrderStatus::class,
         'subtotal' => 'decimal:2',
         'tax_rate' => 'decimal:2',
@@ -66,6 +67,28 @@ class Order extends Model
     public function cashier(): BelongsTo
     {
         return $this->belongsTo(User::class, 'cashier_id');
+    }
+
+    /**
+     * Order yang sedang menahan meja: belum dibayar, atau (mode manual) sudah dibayar tetapi mejanya belum dikosongkan
+     * dan belum lewat batas kosong-otomatis. Void tidak pernah menahan meja.
+     */
+    public function scopeHoldingTable(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder
+    {
+        $s = app(\App\Services\SettingsService::class);
+
+        return $query->where(function ($w) use ($s) {
+            $w->where('status', \App\Enums\OrderStatus::Open->value);
+            if ($s->tableRelease() === 'manual') {
+                $w->orWhere(function ($p) use ($s) {
+                    $p->whereIn('status', [\App\Enums\OrderStatus::Paid->value, \App\Enums\OrderStatus::Returned->value])
+                        ->whereNull('table_released_at');
+                    if (($minutes = $s->tableReleaseMinutes()) > 0) {
+                        $p->where('paid_at', '>', now()->subMinutes($minutes));
+                    }
+                });
+            }
+        });
     }
 
     public function diningTable(): \Illuminate\Database\Eloquent\Relations\BelongsTo

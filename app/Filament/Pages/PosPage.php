@@ -109,8 +109,10 @@ class PosPage extends Page
         }
 
         return app(\App\Services\TableService::class)->board($this->branchId)
-            ->filter(fn ($t) => $t->openOrder === null || $t->openOrder->id === $this->orderId)
-            ->mapWithKeys(fn ($t) => [$t->id => $t->name.($t->area ? " · {$t->area}" : '')." ({$t->capacity} kursi)"])
+            // meja dengan order BELUM DIBAYAR milik order lain tidak bisa dipilih; meja yang sudah dibayar (masih terisi) boleh (tambah pesanan)
+            ->filter(fn ($t) => $t->heldOrder === null || $t->heldOrder->status !== \App\Enums\OrderStatus::Open || $t->heldOrder->id === $this->orderId)
+            ->mapWithKeys(fn ($t) => [$t->id => $t->name.($t->area ? " · {$t->area}" : '')." ({$t->capacity} kursi)"
+                .($t->heldOrder && $t->heldOrder->status !== \App\Enums\OrderStatus::Open ? ' · terisi' : '')])
             ->all();
     }
 

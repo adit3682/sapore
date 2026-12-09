@@ -6,13 +6,15 @@ use Illuminate\Database\Eloquent\Builder;
 
 trait FixesTableSummaryQuery
 {
-    protected function applyFiltersToTableQuery(Builder $query): Builder
+    public function getAllTableSummaryQuery(): Builder
     {
+        $query = $this->getFilteredTableQuery();
+
         if ($query->getModel() === null) {
             $model = static::getResource()::getModel();
             $query->setModel(new $model());
         }
 
-        return parent::applyFiltersToTableQuery($query);
+        return $query;
     }
 }

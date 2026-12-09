@@ -23,6 +23,7 @@ Route::prefix('v1')->group(function () {
         Route::middleware(EnsurePasswordChangedApi::class)->group(function () {
             Route::get('catalog', [CatalogController::class, 'index']);
             Route::get('tables', [\App\Http\Controllers\Api\V1\TableController::class, 'index']);
+            Route::post('tables/{id}/release', [\App\Http\Controllers\Api\V1\TableController::class, 'release']);
 
             Route::get('orders', [OrderController::class, 'index']);
             Route::post('orders', [OrderController::class, 'store']);

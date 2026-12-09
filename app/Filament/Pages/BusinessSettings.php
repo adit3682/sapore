@@ -48,6 +48,8 @@ class BusinessSettings extends Page
             'receipt_paper' => $receipt['paper'],
             'table_management' => $s->tablesEnabled(),
             'table_required' => $s->tableRequired(),
+            'table_release' => $s->tableRelease(),
+            'table_release_minutes' => $s->tableReleaseMinutes(),
         ]);
     }
 
@@ -77,6 +79,16 @@ class BusinessSettings extends Page
                         ->helperText('Otomatis menyala begitu sudah ada meja di Penjualan > Meja. Matikan hanya bila restoran tidak memakai nomor meja.'),
                     Forms\Components\Toggle::make('table_required')->label('Dine In wajib memilih meja')
                         ->visible(fn (\Filament\Forms\Get $get) => (bool) $get('table_management')),
+                    Forms\Components\Select::make('table_release')->label('Meja kosong kembali')->native(false)->live()
+                        ->options([
+                            'manual' => 'Tetap terisi sampai dikosongkan (pelanggan bayar di depan, lalu makan)',
+                            'on_payment' => 'Kosong otomatis begitu order dibayar (pelanggan bayar di belakang)',
+                        ])
+                        ->visible(fn (\Filament\Forms\Get $get) => (bool) $get('table_management')),
+                    Forms\Components\TextInput::make('table_release_minutes')->label('Kosongkan otomatis setelah (menit)')
+                        ->numeric()->integer()->minValue(0)->maxValue(720)->default(0)
+                        ->helperText('0 = hanya manual (tombol Kosongkan). Mis. 90 = meja kosong lagi 90 menit setelah dibayar.')
+                        ->visible(fn (\Filament\Forms\Get $get) => (bool) $get('table_management') && $get('table_release') !== 'on_payment'),
                 ]),
             Forms\Components\Section::make('Struk')
                 ->description('Nama, alamat, dan telepon di struk diambil dari data Cabang.')
@@ -104,6 +116,8 @@ class BusinessSettings extends Page
             'receipt_paper' => $d['receipt_paper'],
             'table_management' => ! empty($d['table_management']) ? '1' : '0',
             'table_required' => ! empty($d['table_management']) && ! empty($d['table_required']) ? '1' : '0',
+            'table_release' => ($d['table_release'] ?? 'manual') === 'on_payment' ? 'on_payment' : 'manual',
+            'table_release_minutes' => (string) max(0, min(720, (int) ($d['table_release_minutes'] ?? $this->data['table_release_minutes'] ?? 0))),
         ]);
 
         Notification::make()->success()->title('Pengaturan disimpan')

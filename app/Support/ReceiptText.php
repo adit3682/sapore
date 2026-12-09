@@ -12,8 +12,8 @@ final class ReceiptText
         $money = fn ($v) => number_format((float) $v, 0, ',', '.');
         $rate = fn ($v) => rtrim(rtrim(number_format((float) $v, 2, ',', ''), '0'), ',');
         $center = function (string $t) use ($e, $w) {
-            foreach (explode("\n", wordwrap(EscPos::ascii($t), $w, "\n", true)) as $line) {
-                $e->line(strlen($line) >= $w ? $line : rtrim(str_pad($line, $w, ' ', STR_PAD_BOTH)));
+            foreach (explode("\n", wordwrap(EscPos::ascii($t), $w, "\n", true)) as $part) {
+                $e->line(strlen($part) >= $w ? $part : rtrim(str_pad($part, $w, ' ', STR_PAD_BOTH)));
             }
         };
         $isReturn = ($d['kind'] ?? '') === 'return';

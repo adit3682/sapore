@@ -2,8 +2,9 @@
 
 namespace App\Filament\Resources\PrintJobResource\Pages;
 
-use App\Filament\Resources\PrintJobResource;
 use App\Filament\Support\FixesTableSummaryQuery;
+
+use App\Filament\Resources\PrintJobResource;
 use Filament\Resources\Pages\ListRecords;
 
 class ListPrintJobs extends ListRecords

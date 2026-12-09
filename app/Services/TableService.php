@@ -67,8 +67,27 @@ class TableService
     /** Meja aktif satu cabang beserta order yang memakainya, terurut area lalu nama (angka diurut alami: Meja 2 sebelum Meja 10). */
     public function board(int $branchId, bool $onlyActive = true): Collection
     {
-        return DiningTable::with('openOrder')->where('branch_id', $branchId)
+        return DiningTable::with('heldOrder')->where('branch_id', $branchId)
             ->when($onlyActive, fn ($q) => $q->where('is_active', true))->get()
             ->sort(fn ($a, $b) => strnatcasecmp(($a->area ?? '').'|'.$a->name, ($b->area ?? '').'|'.$b->name))->values();
+    }
+
+    /**
+     * Kosongkan meja (pelanggan sudah pergi): melepas order yang sudah dibayar dari meja ini.
+     * Ditolak bila masih ada order yang belum dibayar. Mengembalikan jumlah order yang dilepas (0 = sudah kosong).
+     */
+    public function release(DiningTable $table, ?\App\Models\User $by = null): int
+    {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($table) {
+            $open = Order::where('dining_table_id', $table->id)->where('status', OrderStatus::Open->value)->lockForUpdate()->first();
+            if ($open) {
+                throw new RuntimeException("{$table->name} masih punya order yang belum dibayar ({$open->number}). Bayar atau void dulu.");
+            }
+
+            return Order::where('dining_table_id', $table->id)
+                ->whereIn('status', [OrderStatus::Paid->value, OrderStatus::Returned->value])
+                ->whereNull('table_released_at')
+                ->update(['table_released_at' => now()]);
+        });
     }
 }

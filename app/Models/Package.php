@@ -21,6 +21,6 @@ class Package extends Model
 
     public function imageUrl(): ?string
     {
-        return $this->image_path ? \Illuminate\Support\Facades\Storage::disk('public')->url($this->image_path) : null;
+        return $this->image_path ? url('/storage/'.ltrim($this->image_path, '/')) : null;
     }
 }

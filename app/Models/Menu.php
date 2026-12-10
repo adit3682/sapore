@@ -25,9 +25,9 @@ class Menu extends Model
         return $this->belongsTo(Category::class);
     }
 
-    /** URL foto menu (null bila belum ada). Butuh `php artisan storage:link`. */
+    /** URL foto (null bila belum ada), mengikuti host yang dipanggil klien. Berkas dilayani lewat /storage (symlink atau rute cadangan). */
     public function imageUrl(): ?string
     {
-        return $this->image_path ? \Illuminate\Support\Facades\Storage::disk('public')->url($this->image_path) : null;
+        return $this->image_path ? url('/storage/'.ltrim($this->image_path, '/')) : null;
     }
 }

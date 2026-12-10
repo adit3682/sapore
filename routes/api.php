@@ -28,6 +28,7 @@ Route::prefix('v1')->group(function () {
             Route::get('orders', [OrderController::class, 'index']);
             Route::post('orders', [OrderController::class, 'store']);
             Route::get('orders/{uuid}', [OrderController::class, 'show']);
+            Route::put('orders/{uuid}', [OrderController::class, 'update']);
             Route::post('orders/{uuid}/pay', [OrderController::class, 'pay']);
             Route::post('orders/{uuid}/void', [OrderController::class, 'void']);
             Route::post('orders/{uuid}/returns', [OrderController::class, 'refund']);

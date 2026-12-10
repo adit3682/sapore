@@ -65,6 +65,22 @@ class OrderController extends Controller
         return (new OrderResource($order->load('items')))->response()->setStatusCode($created ? 201 : 200);
     }
 
+    /**
+     * Ganti isi order yang masih Open (tambah/ubah/kurangi pesanan, pindah atau lepas meja). Order yang sudah dibayar atau
+     * di-void ditolak (422). Dapur menerima item tambahan sesuai pengaturan Cetak Dapur "saat order dibuat".
+     */
+    public function update(\App\Http\Requests\Api\V1\UpdateOrderRequest $request, string $uuid): JsonResponse
+    {
+        $order = $this->find($request, $uuid);
+        try {
+            $order = $this->orders->replaceItems($order, $request->validated('items'), $request->orderHeader());
+        } catch (\Throwable $e) {
+            return $this->fail($e, $order);
+        }
+
+        return (new OrderResource($order->load('items')))->response();
+    }
+
     public function pay(PayOrderRequest $request, string $uuid): JsonResponse
     {
         $order = $this->find($request, $uuid);

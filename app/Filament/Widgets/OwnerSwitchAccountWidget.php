@@ -45,7 +45,7 @@ class OwnerSwitchAccountWidget extends Widget
         $needle = trim($this->search);
 
         return User::query()
-            ->with('branch')
+            ->with(['branch', 'latestLoginLog'])
             ->where('is_active', true)
             ->where('id', '!=', auth()->id())
             ->where('role', '!=', Role::Owner->value)

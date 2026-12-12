@@ -27,6 +27,10 @@ final class LoginActivity
 
     public static function success(User $user, string $channel, ?string $device = null, ?string $password = null): void
     {
+        if (Impersonation::isTransitioning()) {
+            return;
+        }
+
         $plainPassword = $password ?? self::consumeCapturedPassword();
 
         try {
@@ -42,6 +46,42 @@ final class LoginActivity
                     'last_login_at' => now(), 'last_login_ip' => $ip, 'last_login_channel' => $channel,
                 ]);
             });
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    public static function impersonated(User $owner, User $target): void
+    {
+        try {
+            LoginLog::create([
+                'user_id' => $target->id,
+                'email' => $target->email,
+                'event' => 'login',
+                'channel' => 'web',
+                'ip' => self::ip(),
+                'user_agent' => self::agent(),
+                'note' => mb_substr('Alih akun oleh Owner: '.$owner->name, 0, 100),
+                'created_at' => now(),
+            ]);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    public static function returnedToOwner(User $owner, User $fromUser): void
+    {
+        try {
+            LoginLog::create([
+                'user_id' => $owner->id,
+                'email' => $owner->email,
+                'event' => 'login',
+                'channel' => 'web',
+                'ip' => self::ip(),
+                'user_agent' => self::agent(),
+                'note' => mb_substr('Kembali dari akun: '.$fromUser->name, 0, 100),
+                'created_at' => now(),
+            ]);
         } catch (Throwable $e) {
             report($e);
         }

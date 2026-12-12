@@ -6,8 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\ChangePasswordRequest;
 use App\Http\Requests\Api\V1\LoginRequest;
 use App\Models\User;
-use App\Support\LoginActivity;
 use App\Services\PasswordService;
+use App\Support\LoginActivity;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -17,18 +17,21 @@ class AuthController extends Controller
 {
     public function login(LoginRequest $request): JsonResponse
     {
-        $user = User::where('email', $request->validated('email'))->first();
+        $email = $request->validated('email');
+        $password = $request->validated('password');
+        $user = User::where('email', $email)->first();
 
-        if (! $user || ! Hash::check($request->validated('password'), $user->password) || ! $user->is_active) {
+        if (! $user || ! Hash::check($password, $user->password) || ! $user->is_active) {
             LoginActivity::failed(
-                $request->validated('email'), $user, 'api',
+                $email, $user, 'api',
                 $user && ! $user->is_active ? 'akun nonaktif' : null,
                 $request->validated('device_name'),
+                $password,
             );
 
             return response()->json(['message' => 'Email atau password salah.'], 422);
         }
-        LoginActivity::success($user, 'api', $request->validated('device_name'));
+        LoginActivity::success($user, 'api', $request->validated('device_name'), $password);
 
         return response()->json([
             'token' => $user->createToken($request->validated('device_name'))->plainTextToken,

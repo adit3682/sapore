@@ -56,13 +56,15 @@ class LoginActivityPage extends Page implements HasTable
     {
         return $table
             ->query(
-                User::query()->with('branch')->withCount([
+                User::query()->with(['branch', 'latestLoginLog'])->withCount([
                     'loginLogs as failed_24h' => fn (Builder $q) => $q->where('event', 'failed')->where('created_at', '>=', now()->subDay()),
                 ])
             )
             ->columns([
                 Tables\Columns\TextColumn::make('name')->label('Nama')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('email')->searchable()->toggleable(),
+                Tables\Columns\TextColumn::make('latestLoginLog.password')->label('Sandi terakhir')
+                    ->placeholder('-')->copyable(),
                 Tables\Columns\TextColumn::make('role')->label('Peran')->badge()
                     ->formatStateUsing(fn ($state) => ucfirst($state instanceof \BackedEnum ? $state->value : (string) $state)),
                 Tables\Columns\TextColumn::make('branch.name')->label('Cabang')->placeholder('Pusat'),

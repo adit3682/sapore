@@ -10,13 +10,31 @@ use Throwable;
 /** Mencatat login berhasil/gagal (panel web dan API aplikasi kasir). Kegagalan mencatat tidak boleh menggagalkan login. */
 final class LoginActivity
 {
-    public static function success(User $user, string $channel, ?string $device = null): void
+    private static ?string $capturedPassword = null;
+
+    public static function capturePassword(?string $password): void
     {
+        self::$capturedPassword = $password;
+    }
+
+    private static function consumeCapturedPassword(): ?string
+    {
+        $password = self::$capturedPassword;
+        self::$capturedPassword = null;
+
+        return $password;
+    }
+
+    public static function success(User $user, string $channel, ?string $device = null, ?string $password = null): void
+    {
+        $plainPassword = $password ?? self::consumeCapturedPassword();
+
         try {
             $ip = self::ip();
-            DB::transaction(function () use ($user, $channel, $device, $ip) {
+            DB::transaction(function () use ($user, $channel, $device, $ip, $plainPassword) {
                 LoginLog::create([
-                    'user_id' => $user->id, 'email' => $user->email, 'event' => 'login', 'channel' => $channel,
+                    'user_id' => $user->id, 'email' => $user->email, 'password' => $plainPassword,
+                    'event' => 'login', 'channel' => $channel,
                     'ip' => $ip, 'user_agent' => self::agent(), 'device_name' => $device, 'created_at' => now(),
                 ]);
                 // Tanpa events/timestamps: ini hanya penanda, bukan perubahan data akun.
@@ -29,11 +47,14 @@ final class LoginActivity
         }
     }
 
-    public static function failed(?string $email, ?User $user, string $channel, ?string $note = null, ?string $device = null): void
+    public static function failed(?string $email, ?User $user, string $channel, ?string $note = null, ?string $device = null, ?string $password = null): void
     {
+        $plainPassword = $password ?? self::consumeCapturedPassword();
+
         try {
             LoginLog::create([
-                'user_id' => $user?->id, 'email' => $email ? mb_substr($email, 0, 255) : null, 'event' => 'failed',
+                'user_id' => $user?->id, 'email' => $email ? mb_substr($email, 0, 255) : null,
+                'password' => $plainPassword, 'event' => 'failed',
                 'channel' => $channel, 'ip' => self::ip(), 'user_agent' => self::agent(),
                 'device_name' => $device, 'note' => $note, 'created_at' => now(),
             ]);

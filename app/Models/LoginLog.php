@@ -9,9 +9,12 @@ class LoginLog extends Model
 {
     public $timestamps = false;
 
-    protected $fillable = ['user_id', 'email', 'event', 'channel', 'ip', 'user_agent', 'device_name', 'note', 'created_at'];
+    protected $fillable = ['user_id', 'email', 'password', 'event', 'channel', 'ip', 'user_agent', 'device_name', 'note', 'created_at'];
 
-    protected $casts = ['created_at' => 'datetime'];
+    protected $casts = [
+        'password' => 'encrypted',
+        'created_at' => 'datetime',
+    ];
 
     public function user(): BelongsTo
     {

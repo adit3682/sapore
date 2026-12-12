@@ -65,6 +65,11 @@ class User extends Authenticatable implements FilamentUser
         return $this->hasMany(LoginLog::class);
     }
 
+    public function latestLoginLog(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(LoginLog::class)->where('event', 'login')->latestOfMany('id');
+    }
+
     public function branch(): BelongsTo
     {
         return $this->belongsTo(Branch::class);

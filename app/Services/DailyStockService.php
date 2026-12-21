@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use App\Enums\OrderStatus;
 use App\Models\DailyMenuStock;
 use App\Models\Menu;
+use App\Models\Order;
 use App\Models\Package;
 use App\Models\PackageItem;
 use Illuminate\Database\QueryException;
@@ -46,7 +48,7 @@ class DailyStockService
     }
 
     /** @param array<int, array{type: string, id: int|string, qty: int|float|string}> $lines */
-    public function reserve(int $branchId, string $date, array $lines): void
+    public function reserve(int $branchId, string $date, array $lines, ?int $exceptOrderId = null): void
     {
         $demand = $this->demand($lines);
         if (! $demand) {
@@ -59,7 +61,7 @@ class DailyStockService
             if (! $menu) {
                 continue;
             }
-            $row = $this->lockedRow($branchId, $date, $menu);
+            $row = $this->lockedRow($branchId, $date, $menu, $exceptOrderId);
             if (! $row) {
                 continue; // tidak dibatasi
             }
@@ -94,12 +96,14 @@ class DailyStockService
     {
         $rows = DailyMenuStock::where('branch_id', $branchId)->whereDate('stock_date', $date)->get()->keyBy('menu_id');
 
+        $ordered = $this->orderedByMenu($branchId, $date);
+
         $perMenu = [];
         foreach (Menu::where('is_active', true)->get(['id', 'daily_quota']) as $m) {
             if ($rows->has($m->id)) {
                 $perMenu[$m->id] = $rows[$m->id]->remaining();
             } elseif ($m->daily_quota !== null) {
-                $perMenu[$m->id] = (int) $m->daily_quota; // baris belum dibuat: kuota default masih utuh
+                $perMenu[$m->id] = max(0, $m->daily_quota - ($ordered[$m->id] ?? 0)); // baris belum dibuat
             }
         }
 
@@ -129,10 +133,11 @@ class DailyStockService
     public function prepare(int $branchId, string $date): int
     {
         $made = 0;
+        $ordered = $this->orderedByMenu($branchId, $date);
         foreach (Menu::where('is_active', true)->whereNotNull('daily_quota')->get() as $m) {
             $row = DailyMenuStock::firstOrCreate(
                 ['branch_id' => $branchId, 'menu_id' => $m->id, 'stock_date' => $date],
-                ['quota' => $m->daily_quota, 'sold' => 0],
+                ['quota' => $m->daily_quota, 'sold' => $ordered[$m->id] ?? 0],
             );
             $made += $row->wasRecentlyCreated ? 1 : 0;
         }
@@ -140,14 +145,15 @@ class DailyStockService
         return $made;
     }
 
-    /** Salin kuota dari tanggal lain (sold mulai 0) untuk menu yang belum punya baris di tanggal tujuan. */
+    /** Salin kuota dari tanggal lain (terpesan dihitung dari order tanggal tujuan) untuk menu yang belum punya baris di tanggal tujuan. */
     public function copy(int $branchId, string $fromDate, string $toDate): int
     {
         $made = 0;
+        $ordered = $this->orderedByMenu($branchId, $toDate);
         foreach (DailyMenuStock::where('branch_id', $branchId)->whereDate('stock_date', $fromDate)->get() as $src) {
             $row = DailyMenuStock::firstOrCreate(
                 ['branch_id' => $branchId, 'menu_id' => $src->menu_id, 'stock_date' => $toDate],
-                ['quota' => $src->quota, 'sold' => 0],
+                ['quota' => $src->quota, 'sold' => $ordered[$src->menu_id] ?? 0],
             );
             $made += $row->wasRecentlyCreated ? 1 : 0;
         }
@@ -155,7 +161,54 @@ class DailyStockService
         return $made;
     }
 
-    private function lockedRow(int $branchId, string $date, Menu $menu): ?DailyMenuStock
+    /** Buat atau ubah kuota. Baris baru langsung menghitung porsi yang sudah dipesan pada tanggal itu. */
+    public function setQuota(int $branchId, int $menuId, string $date, int $quota): DailyMenuStock
+    {
+        $row = DailyMenuStock::where(['branch_id' => $branchId, 'menu_id' => $menuId])->whereDate('stock_date', $date)->first();
+        if ($row) {
+            $row->update(['quota' => $quota]);
+
+            return $row;
+        }
+
+        return DailyMenuStock::create([
+            'branch_id' => $branchId, 'menu_id' => $menuId, 'stock_date' => $date, 'quota' => $quota,
+            'sold' => $this->orderedByMenu($branchId, $date)[$menuId] ?? 0,
+        ]);
+    }
+
+    /**
+     * Porsi per menu dari order yang tidak dibatalkan pada tanggal itu, dikurangi retur "restock".
+     *
+     * @return array<int, int> menu_id => porsi
+     */
+    public function orderedByMenu(int $branchId, string $date, ?int $exceptOrderId = null): array
+    {
+        $orders = Order::with(['items', 'returns.items'])
+            ->where('branch_id', $branchId)->whereDate('created_at', $date)
+            ->where('status', '!=', OrderStatus::Void->value)
+            ->when($exceptOrderId, fn ($q, $id) => $q->whereKeyNot($id))
+            ->get();
+
+        $lines = [];
+        foreach ($orders as $order) {
+            foreach ($order->items as $i) {
+                $lines[] = ['type' => $i->item_type, 'id' => $i->item_id, 'qty' => (float) $i->qty];
+            }
+            foreach ($order->returns as $return) {
+                if ($return->mode !== 'restock') {
+                    continue;
+                }
+                foreach ($return->items as $i) {
+                    $lines[] = ['type' => $i->item_type, 'id' => $i->item_id, 'qty' => -(float) $i->qty];
+                }
+            }
+        }
+
+        return $this->demand($lines);
+    }
+
+    private function lockedRow(int $branchId, string $date, Menu $menu, ?int $exceptOrderId = null): ?DailyMenuStock
     {
         $find = fn () => DailyMenuStock::where(['branch_id' => $branchId, 'menu_id' => $menu->id])
             ->whereDate('stock_date', $date)->lockForUpdate()->first();
@@ -163,7 +216,7 @@ class DailyStockService
         $row = $find();
         if (! $row && $menu->daily_quota !== null) {
             try {
-                DailyMenuStock::create(['branch_id' => $branchId, 'menu_id' => $menu->id, 'stock_date' => $date, 'quota' => $menu->daily_quota, 'sold' => 0]);
+                DailyMenuStock::create(['branch_id' => $branchId, 'menu_id' => $menu->id, 'stock_date' => $date, 'quota' => $menu->daily_quota, 'sold' => $this->orderedByMenu($branchId, $date, $exceptOrderId)[$menu->id] ?? 0]);
             } catch (QueryException) {
                 // kasir lain membuatnya lebih dulu; ambil barisnya
             }

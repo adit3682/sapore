@@ -89,6 +89,17 @@ class PosPage extends Page
         }
     }
 
+    /** Tujuan pembayaran (QRIS/rekening/kartu) untuk metode yang dipilih di cabang transaksi. Tunai: kosong. */
+    public function paymentAccounts(): \Illuminate\Support\Collection
+    {
+        if ($this->paymentMethod === 'cash') {
+            return collect();
+        }
+
+        return \App\Models\PaymentAccount::forBranch($this->branchId ? (int) $this->branchId : null)
+            ->where('method', $this->paymentMethod)->get();
+    }
+
     public function tablesEnabled(): bool
     {
         return app(\App\Services\SettingsService::class)->tablesEnabled();
@@ -262,7 +273,7 @@ class PosPage extends Page
         $this->paymentMethod = 'cash';
     }
 
-    /** Simpan Order (tetap Open, stok belum berubah). */
+    /** Simpan Order (tetap Open; stok bahan dan porsi langsung berkurang). */
     public function saveOrder(): void
     {
         $this->run(function () {
@@ -272,11 +283,16 @@ class PosPage extends Page
         });
     }
 
-    /** Bayar Sekarang: order dibayar dan stok bahan berkurang. */
+    /** Bayar Sekarang: order disimpan (stok berkurang) lalu dibayar. */
     public function pay(): void
     {
         $this->run(function () {
             $service = app(OrderService::class);
+            // cek uang SEBELUM order disimpan, supaya salah input tidak meninggalkan order (dan potongan stok) menggantung
+            if ($this->paymentMethod === 'cash' && $this->cart
+                && bccomp(is_numeric($this->amountPaid) ? (string) $this->amountPaid : '0', $this->summary()['total'], 2) < 0) {
+                throw new \RuntimeException('Uang yang diterima kurang dari total pembayaran.');
+            }
             $order = $this->persist();
             $order = $service->pay($order, $this->paymentMethod, $this->amountPaid, auth()->id());
 

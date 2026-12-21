@@ -5,7 +5,6 @@ namespace App\Filament\Resources\DailyMenuStockResource\Pages;
 use App\Filament\Support\FixesTableSummaryQuery;
 
 use App\Filament\Resources\DailyMenuStockResource;
-use App\Models\DailyMenuStock;
 use App\Services\DailyStockService;
 use App\Support\Access;
 use Filament\Actions;
@@ -38,7 +37,7 @@ class ManageDailyMenuStocks extends ManageRecords
                 }),
             Actions\Action::make('copy')->label('Salin dari hari lain')->icon('heroicon-o-document-duplicate')->color('gray')
                 ->visible($canCreate)
-                ->modalDescription('Menyalin kuota (terpesan mulai 0) dari tanggal asal ke tanggal tujuan untuk menu yang belum punya baris di tujuan.')
+                ->modalDescription('Menyalin kuota (terpesan dihitung dari order tanggal tujuan) dari tanggal asal ke tanggal tujuan untuk menu yang belum punya baris di tujuan.')
                 ->form([
                     $branchField(),
                     Forms\Components\DatePicker::make('from')->label('Dari tanggal')->required()->default(today()->subDay())->native(false),
@@ -51,9 +50,9 @@ class ManageDailyMenuStocks extends ManageRecords
                 }),
             // Membuat baris untuk (cabang, menu, tanggal) yang sudah ada = memperbarui kuotanya.
             Actions\CreateAction::make()->label('Atur kuota menu')
-                ->using(fn (array $data) => DailyMenuStock::updateOrCreate(
-                    ['branch_id' => $data['branch_id'], 'menu_id' => $data['menu_id'], 'stock_date' => \Illuminate\Support\Carbon::parse($data['stock_date'])->toDateString()],
-                    ['quota' => $data['quota']],
+                ->using(fn (array $data) => app(DailyStockService::class)->setQuota(
+                    (int) $data['branch_id'], (int) $data['menu_id'],
+                    \Illuminate\Support\Carbon::parse($data['stock_date'])->toDateString(), (int) $data['quota'],
                 )),
         ];
     }

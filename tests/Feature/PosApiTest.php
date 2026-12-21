@@ -127,7 +127,7 @@ class PosApiTest extends TestCase
         $this->postJson('/api/v1/orders', $this->payload($uuid, ['pay' => ['method' => 'cash', 'amount_paid' => 1000]]))
             ->assertStatus(422)
             ->assertJsonPath('order.status', 'open');
-        $this->assertEquals(10, $this->berasQty());
+        $this->assertEquals(8.5, $this->berasQty()); // dipotong sejak order disimpan
 
         $this->postJson("/api/v1/orders/{$uuid}/pay", ['method' => 'qris'])
             ->assertOk()->assertJsonPath('status', 'paid');

@@ -11,6 +11,7 @@ use App\Models\Ingredient;
 use App\Models\Menu;
 use App\Models\Order;
 use App\Models\Package;
+use App\Models\StockMovement;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -20,7 +21,8 @@ use RuntimeException;
  * Penjualan (POS). Seluruh aturan ada di sini; halaman Kasir web dan API /api/v1 hanya memanggilnya.
  *
  * - Harga SELALU dibaca dari database (klien hanya mengirim jenis, id, jumlah).
- * - Order Open boleh diubah; Bayar membuat stok berkurang lewat BOM Explosion + StockService.
+ * - Stok bahan berkurang sejak order DISIMPAN (BOM Explosion + StockService). Ubah order = selisihnya saja,
+ *   batal (void) = bahan kembali. Bayar tidak memotong lagi.
  * - Kasir tidak boleh terhenti karena stok sistem kosong, jadi pemotongan memakai allow_negative.
  *   Selisihnya terlihat di Stok Bahan dan dikoreksi lewat Stock Opname.
  * - create() dan pay() idempoten (uuid order): pengiriman ulang dari APK yang koneksinya putus-nyambung aman.
@@ -134,7 +136,9 @@ class OrderService
 
         $calc = $this->calculate($lines, $branchId);
 
-        $created = DB::transaction(function () use ($header, $calc, $cashier, $branchId) {
+        $crossings = [];
+
+        $created = DB::transaction(function () use ($header, $calc, $cashier, $branchId, &$crossings) {
             $header = app(TableService::class)->resolve($header, $branchId); // aturan meja (bila diaktifkan)
             $order = Order::create([
                 'uuid' => $header['uuid'] ?? null,
@@ -150,10 +154,13 @@ class OrderService
 
             $order = $this->fill($order, $calc);
             // porsi menu harian dipesan saat order dibuat; gagal (habis) = seluruh pembuatan order dibatalkan
-            app(DailyStockService::class)->reserve($branchId, $order->created_at->toDateString(), $calc['lines']);
+            app(DailyStockService::class)->reserve($branchId, $order->created_at->toDateString(), $calc['lines'], $order->id);
+            $crossings = $this->syncStock($order, $this->needs($order), $cashier->id);
 
             return $order;
         });
+
+        $this->notifier->notify($crossings);
 
         // struk dapur bila pengaturan "saat order dibuat"; kegagalan cetak tidak boleh menggagalkan order
         rescue(fn () => app(PrintService::class)->kitchen($created, 'order', $cashier), report: true);
@@ -170,7 +177,9 @@ class OrderService
         $calc = $this->calculate($lines, $order->branch_id);
         $before = $order->items()->get()->mapWithKeys(fn ($i) => ["{$i->item_type}:{$i->item_id}" => (float) $i->qty])->all();
 
-        $updated = DB::transaction(function () use ($order, $calc, $header) {
+        $crossings = [];
+
+        $updated = DB::transaction(function () use ($order, $calc, $header, &$crossings) {
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
             $this->assertOpen($order);
 
@@ -179,7 +188,8 @@ class OrderService
             $daily->release($order->branch_id, $date, $order->items->map(fn ($i) => [
                 'type' => $i->item_type, 'id' => $i->item_id, 'qty' => $i->qty,
             ])->all());
-            $daily->reserve($order->branch_id, $date, $calc['lines']);
+            $daily->reserve($order->branch_id, $date, $calc['lines'], $order->id);
+            $oldItems = $this->signature($order);
 
             $order->fill(array_filter([
                 'order_type' => $header['order_type'] ?? null,
@@ -194,9 +204,17 @@ class OrderService
                 }
             }
             $order->save();
+            $order = $this->fill($order, $calc);
 
-            return $this->fill($order, $calc);
+            // stok bahan hanya disesuaikan bila isinya berubah (atau order lama yang belum pernah dipotong)
+            if ($oldItems !== $this->signature($order) || ! $this->hasMovements($order)) {
+                $crossings = $this->syncStock($order, $this->needs($order), auth()->id());
+            }
+
+            return $order;
         });
+
+        $this->notifier->notify($crossings);
 
         // item tambahan ke dapur (hanya pengaturan "saat order dibuat")
         rescue(fn () => app(PrintService::class)->kitchenAdditions($updated, $before), report: true);
@@ -205,7 +223,8 @@ class OrderService
     }
 
     /**
-     * Bayar: status Paid + stok bahan berkurang sesuai BOM item yang terjual.
+     * Bayar: status Paid. Stok bahan sudah dipotong saat order disimpan; hanya order lama
+     * (dibuat sebelum aturan ini) yang dipotong di sini.
      * Idempoten: order yang sudah Paid dikembalikan apa adanya.
      */
     public function pay(Order $order, string $method, string|int|float|null $amountPaid = null, ?int $userId = null): Order
@@ -236,35 +255,8 @@ class OrderService
                 $change = '0.00';
             }
 
-            $needs = $this->bom->explodeItems($order->items->map(fn ($i) => [
-                'type' => $i->item_type, 'id' => $i->item_id, 'qty' => $i->qty,
-            ])->all());
-
-            foreach ($needs as $ingredientId => $qtyBase) {
-                if (bccomp($qtyBase, '0', 4) === 0) {
-                    continue;
-                }
-                $ingredient = Ingredient::with('baseUnit')->findOrFail($ingredientId);
-
-                $movement = $this->stock->record([
-                    'uuid' => $this->movementUuid($order->uuid, $ingredientId),
-                    'ingredient_id' => $ingredientId,
-                    'branch_id' => $order->branch_id,
-                    'type' => MovementType::Out,
-                    'qty' => $qtyBase,
-                    'unit_id' => $ingredient->base_unit_id,
-                    'reference_type' => 'order',
-                    'reference_id' => $order->id,
-                    'notes' => $order->number,
-                    'created_by' => $userId,
-                    'allow_negative' => true,
-                ]);
-
-                $before = bcadd((string) $movement->balance_after, $qtyBase, 4);
-                $min = (string) $ingredient->min_stock;
-                if (bccomp($min, '0', 4) > 0 && bccomp((string) $movement->balance_after, $min, 4) < 0 && bccomp($before, $min, 4) >= 0) {
-                    $crossings[] = ['ingredient' => $ingredient, 'balance' => (string) $movement->balance_after, 'branch_id' => $order->branch_id];
-                }
+            if (! $this->hasMovements($order)) {
+                $crossings = $this->syncStock($order, $this->needs($order), $userId);
             }
 
             $order->update([
@@ -289,6 +281,8 @@ class OrderService
         return DB::transaction(function () use ($order) {
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
             $this->assertOpen($order);
+
+            $this->syncStock($order, [], auth()->id()); // bahan kembali sebanyak yang tadi dipotong
 
             // porsi menu harian kembali tersedia
             app(DailyStockService::class)->release($order->branch_id, $order->created_at->toDateString(), $order->items->map(fn ($i) => [
@@ -330,12 +324,72 @@ class OrderService
         }
     }
 
-    /** uuid tetap per (order, bahan): pemotongan stok yang sama tidak mungkin tercatat dua kali. */
-    private function movementUuid(string $orderUuid, int $ingredientId): string
+    /** @return array<int, string> ingredient_id => kebutuhan seluruh item order (satuan dasar) */
+    private function needs(Order $order): array
     {
-        $h = md5("order:{$orderUuid}:ingredient:{$ingredientId}");
+        return $this->bom->explodeItems($order->items->map(fn ($i) => [
+            'type' => $i->item_type, 'id' => $i->item_id, 'qty' => $i->qty,
+        ])->all());
+    }
 
-        return sprintf('%s-%s-%s-%s-%s', substr($h, 0, 8), substr($h, 8, 4), substr($h, 12, 4), substr($h, 16, 4), substr($h, 20, 12));
+    private function hasMovements(Order $order): bool
+    {
+        return StockMovement::where('reference_type', 'order')->where('reference_id', $order->id)->exists();
+    }
+
+    private function signature(Order $order): string
+    {
+        return $order->items->map(fn ($i) => "{$i->item_type}:{$i->item_id}:".(float) $i->qty)->sort()->implode('|');
+    }
+
+    /**
+     * Samakan stok yang sudah dipotong untuk order ini dengan $target: kurang = keluar, lebih = kembali.
+     * Yang sudah dipotong dibaca dari riwayat pergerakan, sehingga tidak bisa terpotong dua kali.
+     * Wajib dipanggil di dalam transaksi dengan baris order terkunci (atau order yang baru dibuat).
+     *
+     * @param  array<int, string>  $target  ingredient_id => kebutuhan (satuan dasar)
+     * @return array<int, array{ingredient: Ingredient, balance: string, branch_id: int}> bahan yang baru turun di bawah minimum
+     */
+    private function syncStock(Order $order, array $target, ?int $userId): array
+    {
+        $taken = [];
+        foreach (StockMovement::where('reference_type', 'order')->where('reference_id', $order->id)->get(['ingredient_id', 'qty_base']) as $m) {
+            $taken[$m->ingredient_id] = bcsub($taken[$m->ingredient_id] ?? '0', (string) $m->qty_base, 4);
+        }
+
+        $ids = array_unique(array_merge(array_keys($target), array_keys($taken)));
+        sort($ids); // urutan tetap: mencegah deadlock antar kasir
+        $crossings = [];
+
+        foreach ($ids as $ingredientId) {
+            $delta = bcsub($target[$ingredientId] ?? '0', $taken[$ingredientId] ?? '0', 4);
+            if (bccomp($delta, '0', 4) === 0) {
+                continue;
+            }
+            $ingredient = Ingredient::with('baseUnit')->findOrFail($ingredientId);
+            $out = bccomp($delta, '0', 4) > 0;
+
+            $movement = $this->stock->record([
+                'ingredient_id' => $ingredientId,
+                'branch_id' => $order->branch_id,
+                'type' => $out ? MovementType::Out : MovementType::Return,
+                'qty' => ltrim($delta, '-'),
+                'unit_id' => $ingredient->base_unit_id,
+                'reference_type' => 'order',
+                'reference_id' => $order->id,
+                'notes' => $order->number,
+                'created_by' => $userId,
+                'allow_negative' => true,
+            ]);
+
+            $min = (string) $ingredient->min_stock;
+            $after = (string) $movement->balance_after;
+            if ($out && bccomp($min, '0', 4) > 0 && bccomp($after, $min, 4) < 0 && bccomp(bcadd($after, $delta, 4), $min, 4) >= 0) {
+                $crossings[] = ['ingredient' => $ingredient, 'balance' => $after, 'branch_id' => $order->branch_id];
+            }
+        }
+
+        return $crossings;
     }
 
     /** Pembulatan rupiah ke bilangan bulat terdekat (0,5 ke atas). */

@@ -54,6 +54,7 @@ final class Access
                 'owner' => ['view', 'update'], 'manager' => ['view', 'update'], 'cashier' => ['view', 'update'], 'chef' => ['view'],
             ],
             'recap' => ['owner' => ['view'], 'manager' => ['view'], 'cashier' => ['view']], // Rekap Harian
+            'payment_accounts' => ['owner' => $crud, 'manager' => ['view', 'create', 'update'], 'cashier' => $r], // Rekening & QRIS
             'table_status' => [ // mengosongkan meja yang sudah dibayar
                 'owner' => ['view', 'update'], 'manager' => ['view', 'update'], 'cashier' => ['view', 'update'], 'chef' => ['view'],
             ],

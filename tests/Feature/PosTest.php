@@ -166,13 +166,14 @@ class PosTest extends TestCase
     {
         $order = $this->create([['type' => 'menu', 'id' => $this->menu()->id, 'qty' => 1]]); // total 46.000
         $svc = app(OrderService::class);
+        $movements = StockMovement::where('reference_type', 'order')->count(); // dibuat saat order disimpan
 
         try {
             $svc->pay($order, 'cash', '40000', $this->cashier->id);
             $this->fail('Seharusnya gagal: uang kurang');
         } catch (\RuntimeException) {
             $this->assertSame(OrderStatus::Open, $order->fresh()->status);
-            $this->assertSame(0, StockMovement::where('reference_type', 'order')->count()); // tidak ada stok yang terpotong
+            $this->assertSame($movements, StockMovement::where('reference_type', 'order')->count()); // gagal bayar tidak memotong lagi
         }
 
         $paid = $svc->pay($order->fresh(), 'cash', '50000', $this->cashier->id);

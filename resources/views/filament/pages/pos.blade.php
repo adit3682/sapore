@@ -145,6 +145,7 @@
             @if ($this->paymentMethod === 'cash' && is_numeric($this->amountPaid))
                 <div class="sp-muted" style="margin-bottom:8px">Kembalian: <strong>{{ $rp($this->change()) }}</strong></div>
             @endif
+            @include('filament.partials.payment-instructions', ['accounts' => $this->paymentAccounts(), 'method' => $this->paymentMethod, 'total' => $sum['total'], 'rp' => $rp])
 
             <div style="display:grid;gap:8px;margin-top:8px">
                 <button type="button" class="sp-btn pay" wire:click="pay" wire:loading.attr="disabled" @disabled(empty($sum['lines']))>Bayar Sekarang</button>

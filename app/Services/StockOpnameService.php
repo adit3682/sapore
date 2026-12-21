@@ -13,9 +13,10 @@ use RuntimeException;
 /**
  * Stock Opname: hitung fisik vs stok sistem.
  *
- * start()   : snapshot stok sistem semua bahan aktif di cabang (satu opname Draft per cabang).
+ * start()   : daftar semua bahan aktif di cabang (satu opname Draft per cabang). Stok sistem tiap bahan dicatat ulang
+ *             saat angka fisiknya diisi (lihat StockOpnameItem).
  * confirm() : bahan yang sudah dihitung dikoreksi lewat StockService (type=adjustment, reference=stock_opname)
- *             sebesar (fisik - snapshot). Memakai snapshot, bukan stok saat konfirmasi, agar
+ *             sebesar (fisik - stok saat dihitung). Bukan stok saat konfirmasi, agar
  *             pergerakan yang terjadi SETELAH penghitungan (penjualan, penerimaan) tidak ikut terhapus.
  *             Bahan yang belum dihitung dilewati.
  */

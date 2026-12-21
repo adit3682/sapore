@@ -15,6 +15,22 @@ class StockOpnameItem extends Model
         'difference' => 'decimal:4',
     ];
 
+    /** Stok sistem dicatat ulang saat angka fisik diisi/diubah, supaya penjualan sebelum penghitungan tidak terpotong dua kali. */
+    protected static function booted(): void
+    {
+        static::saving(function (self $item) {
+            if ($item->physical_qty !== null && $item->isDirty('physical_qty')) {
+                $item->system_qty = $item->currentStock();
+            }
+        });
+    }
+
+    public function currentStock(): string
+    {
+        return (string) (Stock::where('branch_id', $this->opname->branch_id)
+            ->where('ingredient_id', $this->ingredient_id)->value('quantity') ?? '0');
+    }
+
     /** Kolom input kosong berarti "belum dihitung" (NULL), bukan 0. */
     public function setPhysicalQtyAttribute($value): void
     {

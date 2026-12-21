@@ -109,15 +109,17 @@ class StockOpnameTest extends TestCase
         $this->assertSame(2, StockMovement::where('reference_type', 'stock_opname')->count());
     }
 
-    public function test_difference_is_relative_to_snapshot_not_current_stock(): void
+    public function test_difference_is_relative_to_stock_when_counted(): void
     {
-        $op = $this->start();                                   // snapshot beras = 10
-        app(StockService::class)->waste($this->ing('BB-050')->id, $this->branch->id, '3', $this->unit('kg')->id, 'tumpah'); // sekarang 7
-        $this->recordCount($op, 'BB-050', '9');                 // fisik 9 vs snapshot 10 => -1
+        $op = $this->start();                                   // beras = 10
+        $waste = fn (string $qty) => app(StockService::class)->waste($this->ing('BB-050')->id, $this->branch->id, $qty, $this->unit('kg')->id, 'tumpah');
+        $waste('3');                                            // 7, sebelum dihitung
+        $this->recordCount($op, 'BB-050', '6');                 // fisik 6 vs sistem 7 => -1
+        $waste('1');                                            // 6, setelah dihitung: tidak boleh hilang
 
         app(StockOpnameService::class)->confirm($op, null);
 
-        $this->assertEquals(6, $this->qty('BB-050'));           // 7 + (-1); waste 3 setelah hitung tidak hilang
+        $this->assertEquals(5, $this->qty('BB-050'));
     }
 
     public function test_cannot_confirm_without_counts_or_twice(): void
@@ -168,5 +170,27 @@ class StockOpnameTest extends TestCase
         // nilai = 6 kg beras x 14.000
         $this->assertSame('84000.00', StockQueries::inventoryValue($this->branch->id));
         $this->assertSame('Rp 4,2jt', StockQueries::compactRupiah('4200000'));
+    }
+
+    public function test_usage_between_start_and_count_is_not_deducted_twice(): void
+    {
+        $ingredient = $this->ing('BB-050');
+        $branch = \App\Models\Branch::firstOrFail()->id;
+        $stock = app(\App\Services\StockService::class);
+        $stock->adjust($ingredient->id, $branch, '10', $ingredient->base_unit_id, 'awal');
+        $opname = app(\App\Services\StockOpnameService::class)->start($branch, today()->toDateString());
+
+        $stock->adjust($ingredient->id, $branch, '-1.5', $ingredient->base_unit_id, 'terpakai saat opname berjalan');
+        // diisi lewat kolom tabel, seperti di layar
+        \Livewire\Livewire::actingAs(\App\Models\User::where('email', 'owner@sapore.test')->firstOrFail())
+            ->test(\App\Filament\Resources\StockOpnameResource\RelationManagers\ItemsRelationManager::class, [
+                'ownerRecord' => $opname, 'pageClass' => \App\Filament\Resources\StockOpnameResource\Pages\EditStockOpname::class,
+            ])
+            ->call('updateTableColumnState', 'physical_qty', (string) $opname->items()->where('ingredient_id', $ingredient->id)->value('id'), '8.5');
+
+        $stock->adjust($ingredient->id, $branch, '-0.5', $ingredient->base_unit_id, 'terpakai setelah dihitung');
+        app(\App\Services\StockOpnameService::class)->confirm($opname);
+
+        $this->assertEquals(8, (float) \App\Models\Stock::where(['ingredient_id' => $ingredient->id, 'branch_id' => $branch])->value('quantity'));
     }
 }

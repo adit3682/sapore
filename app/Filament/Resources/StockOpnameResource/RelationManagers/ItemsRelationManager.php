@@ -31,7 +31,10 @@ class ItemsRelationManager extends RelationManager
             ->columns([
                 Tables\Columns\TextColumn::make('ingredient.code')->label('Kode')->searchable(),
                 Tables\Columns\TextColumn::make('ingredient.name')->label('Nama Bahan')->searchable(),
-                Tables\Columns\TextColumn::make('system_qty')->label('Stok sistem')->numeric(decimalPlaces: 2)->suffix($unit),
+                Tables\Columns\TextColumn::make('system_qty')->label('Stok sistem')->numeric(decimalPlaces: 2)->suffix($unit)
+                    // belum dihitung: tampilkan stok terkini; sudah dihitung: stok pada saat angka fisik diisi
+                    ->state(fn (StockOpnameItem $r) => $r->physical_qty === null && $r->opname->status === StockOpnameStatus::Draft
+                        ? $r->currentStock() : $r->system_qty),
                 Tables\Columns\TextInputColumn::make('physical_qty')->label('Stok fisik')
                     ->type('number')->extraInputAttributes(['step' => '0.0001', 'min' => '0'])
                     ->rules(['nullable', 'numeric', 'min:0'])

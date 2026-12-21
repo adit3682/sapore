@@ -49,7 +49,7 @@ class ReportService
 
         $returns = DB::table('order_returns')->whereBetween('returned_at', [$from, $to])
             ->when($branchId, fn ($q, $b) => $q->where('branch_id', $b))
-            ->selectRaw('DATE(returned_at) as day, SUM(subtotal_refund) as subtotal, SUM(tax_refund) as tax, SUM(service_refund) as service, SUM(total_refund) as total, SUM(cost_refund) as cost')
+            ->selectRaw("DATE(returned_at) as day, SUM(subtotal_refund) as subtotal, SUM(tax_refund) as tax, SUM(service_refund) as service, SUM(total_refund) as total, SUM(CASE WHEN mode = 'restock' THEN cost_refund ELSE 0 END) as cost")
             ->groupByRaw('DATE(returned_at)')->get()->keyBy('day');
 
         $rows = [];
@@ -110,6 +110,7 @@ class ReportService
             'notes' => [
                 'Penjualan neto = jumlah harga item sebelum pajak dan service, sudah dikurangi retur. HPP memakai harga pokok saat transaksi terjadi.',
                 'Retur dikurangkan pada tanggal retur, bukan tanggal order. Hari dengan retur lebih besar dari penjualan tampil negatif.',
+                'Retur yang dibuang (waste) tetap membebankan HPP sehingga margin bisa negatif; hanya retur kembali ke stok (restock) yang mengurangi HPP.',
             ],
         ];
     }
@@ -129,7 +130,7 @@ class ReportService
         $returned = DB::table('order_return_items as ri')->join('order_returns as r', 'r.id', '=', 'ri.order_return_id')
             ->whereBetween('r.returned_at', [$from, $to])
             ->when($branchId, fn ($q, $b) => $q->where('r.branch_id', $b))
-            ->selectRaw('ri.item_type, ri.item_id, MAX(ri.name) as name, SUM(ri.qty) as qty, SUM(ri.line_total) as revenue, SUM(ri.unit_cost * ri.qty) as cost')
+            ->selectRaw("ri.item_type, ri.item_id, MAX(ri.name) as name, SUM(ri.qty) as qty, SUM(ri.line_total) as revenue, SUM(CASE WHEN r.mode = 'restock' THEN ri.unit_cost * ri.qty ELSE 0 END) as cost")
             ->groupBy('ri.item_type', 'ri.item_id')->get()
             ->keyBy(fn ($r) => $r->item_type.':'.$r->item_id);
 
@@ -182,7 +183,7 @@ class ReportService
             ],
             'notes' => [
                 'Food cost % = HPP / penjualan neto. Target dapat diatur lewat SAPORE_FOOD_COST_TARGET.',
-                'Jumlah terjual dan penjualan sudah dikurangi retur pada periode yang sama.',
+                'Jumlah terjual dan penjualan sudah dikurangi retur pada periode yang sama. Retur waste tetap membebankan HPP; hanya retur restock yang mengurangi HPP.',
             ],
         ];
     }

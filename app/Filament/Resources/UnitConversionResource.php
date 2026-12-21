@@ -5,6 +5,8 @@ namespace App\Filament\Resources;
 use App\Filament\Support\ChecksAccess;
 use App\Filament\Resources\UnitConversionResource\Pages;
 use App\Models\UnitConversion;
+use App\Services\UnitConverter;
+use Filament\Notifications\Notification;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
@@ -56,8 +58,28 @@ class UnitConversionResource extends Resource
                 Tables\Columns\TextColumn::make('ingredient.name')->label('Bahan')->placeholder('Umum'),
             ])
             ->actions([
-                Tables\Actions\EditAction::make(),
-                Tables\Actions\DeleteAction::make(),
+                Tables\Actions\EditAction::make()
+                    ->before(function (UnitConversion $record, array $data, Tables\Actions\EditAction $action) {
+                        $broken = app(UnitConverter::class)->recipesBrokenByChange($record, $data);
+                        if ($broken) {
+                            Notification::make()->danger()
+                                ->title('Tidak bisa mengubah konversi')
+                                ->body(UnitConversion::blockedMessage($broken, 'diubah'))
+                                ->send();
+                            $action->halt();
+                        }
+                    }),
+                Tables\Actions\DeleteAction::make()
+                    ->before(function (UnitConversion $record, Tables\Actions\DeleteAction $action) {
+                        $broken = app(UnitConverter::class)->recipesBrokenByChange($record);
+                        if ($broken) {
+                            Notification::make()->danger()
+                                ->title('Tidak bisa menghapus konversi')
+                                ->body(UnitConversion::blockedMessage($broken, 'dihapus'))
+                                ->send();
+                            $action->cancel();
+                        }
+                    }),
             ]);
     }
 

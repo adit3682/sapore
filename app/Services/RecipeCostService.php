@@ -83,6 +83,7 @@ class RecipeCostService
     {
         // harga bahan baru saja berubah: buang salinan lama agar tidak membaca avg_cost basi
         unset($this->ingredients[$ingredientId]);
+        $this->converter->clearCache();
 
         $ids = RecipeItem::where('ingredient_id', $ingredientId)->pluck('recipe_id')->unique()->all();
 
@@ -125,6 +126,7 @@ class RecipeCostService
     public function recalculateAll(): int
     {
         $this->ingredients = [];
+        $this->converter->clearCache();
 
         $count = 0;
         Recipe::query()->each(function (Recipe $r) use (&$count) {

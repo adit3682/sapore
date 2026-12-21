@@ -62,7 +62,7 @@ class PaymentAccountResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $q) => $q->with('branch'))
+            ->modifyQueryUsing(fn (Builder $query) => $query->with('branch'))
             ->columns([
                 Tables\Columns\ImageColumn::make('image_path')->label('Gambar')->disk('public')->square()->size(44),
                 Tables\Columns\TextColumn::make('method')->label('Metode')->badge()

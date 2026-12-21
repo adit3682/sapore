@@ -6,7 +6,9 @@ use App\Filament\Support\ChecksAccess;
 use App\Filament\Resources\IngredientResource\Pages;
 use App\Models\Ingredient;
 use App\Services\RecipeCostService;
+use App\Support\NumberInput;
 use Filament\Forms;
+use Filament\Forms\Get;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
 use Filament\Tables;
@@ -44,13 +46,36 @@ class IngredientResource extends Resource
                 ->relationship('baseUnit', 'symbol')->required()->searchable()->preload()
                 ->disabled(fn (?Ingredient $record) => (bool) $record?->exists)
                 ->helperText('Tidak bisa diubah setelah dibuat. Stok & harga selalu dalam satuan ini.'),
-            Forms\Components\TextInput::make('min_stock')->label('Stok minimum')->numeric()->default(0)->minValue(0),
-            Forms\Components\TextInput::make('max_stock')->label('Stok maksimum')->numeric()->minValue(0),
-            Forms\Components\TextInput::make('avg_cost')->label('Harga rata-rata / satuan dasar')
-                ->numeric()->default(0)->minValue(0)->prefix('Rp')
+            Forms\Components\TextInput::make('min_stock')->label('Stok minimum')->default(0)
+                ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                ->rule(NumberInput::rule(maxDecimals: 4, min: '0', max: '10000000'))
+                ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 4) ?? '0'),
+            Forms\Components\TextInput::make('max_stock')->label('Stok maksimum')
+                ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                ->rule(NumberInput::rule(maxDecimals: 4, min: '0', max: '10000000'))
+                ->rule(fn (Get $get) => function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
+                    $max = NumberInput::parseOrNull($value, maxDecimals: 4);
+                    $min = NumberInput::parseOrNull($get('min_stock'), maxDecimals: 4);
+                    if ($max !== null && $min !== null && bccomp($max, $min, 4) < 0) {
+                        $fail('Stok maksimum tidak boleh lebih kecil dari stok minimum.');
+                    }
+                })
+                ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 4)),
+            Forms\Components\TextInput::make('avg_cost')->label('Harga rata-rata / satuan dasar')->default(0)
+                ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                ->rule(NumberInput::rule(maxDecimals: 4, min: '0', max: '1000000000'))
+                ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 4) ?? '0')
+                ->prefix('Rp')
                 ->helperText('Nanti diperbarui otomatis oleh penerimaan barang. Isi manual untuk saldo awal.'),
-            Forms\Components\TextInput::make('last_cost')->label('Harga beli terakhir / satuan dasar')
-                ->numeric()->default(0)->minValue(0)->prefix('Rp'),
+            Forms\Components\TextInput::make('last_cost')->label('Harga beli terakhir / satuan dasar')->default(0)
+                ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                ->rule(NumberInput::rule(maxDecimals: 4, min: '0', max: '1000000000'))
+                ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 4) ?? '0')
+                ->prefix('Rp'),
             Forms\Components\Toggle::make('is_active')->label('Aktif')->default(true),
         ])->columns(2);
     }

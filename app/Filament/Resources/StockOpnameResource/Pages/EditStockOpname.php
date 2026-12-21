@@ -4,7 +4,9 @@ namespace App\Filament\Resources\StockOpnameResource\Pages;
 
 use App\Support\Access;
 use App\Filament\Resources\StockOpnameResource;
+use App\Filament\Resources\StockOpnameResource\RelationManagers\ItemsRelationManager;
 use App\Services\StockOpnameService;
+use App\Support\NumberInput;
 use Filament\Actions;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
@@ -21,9 +23,26 @@ class EditStockOpname extends EditRecord
                 ->requiresConfirmation()
                 ->modalDescription(function () {
                     $left = $this->record->items()->whereNull('physical_qty')->count();
-
-                    return 'Selisih bahan yang sudah dihitung akan dicatat sebagai penyesuaian stok.'
+                    $msg = 'Selisih bahan yang sudah dihitung akan dicatat sebagai penyesuaian stok.'
                         .($left ? " {$left} bahan belum dihitung dan akan dilewati." : '');
+
+                    $extreme = $this->record->items()
+                        ->with('ingredient')
+                        ->whereNotNull('physical_qty')
+                        ->get()
+                        ->filter(fn ($item) => ItemsRelationManager::isExtremeJump($item));
+
+                    if ($extreme->isNotEmpty()) {
+                        $samples = $extreme->take(5)->map(function ($i) {
+                            $name = $i->ingredient?->name ?? "Bahan #{$i->ingredient_id}";
+
+                            return "{$name}: ".NumberInput::formatDisplay($i->system_qty).' → '.NumberInput::formatDisplay($i->physical_qty);
+                        })->implode('; ');
+                        $more = $extreme->count() > 5 ? ' (+'.($extreme->count() - 5).' lainnya)' : '';
+                        $msg .= " PERHATIAN — Selisih sangat besar (≥10×), pastikan bukan salah ketik nol/koma: {$samples}{$more}.";
+                    }
+
+                    return $msg;
                 })
                 ->action(function () {
                     try {

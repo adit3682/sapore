@@ -10,9 +10,13 @@ use App\Models\Branch;
 use App\Models\Stock;
 use App\Models\Unit;
 use App\Services\RecipeCostService;
+use App\Exceptions\ConversionException;
 use App\Services\StockService;
+use App\Services\UnitConverter;
+use App\Support\NumberInput;
 use App\Support\StockStatus;
 use Filament\Forms;
+use Filament\Forms\Get;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
@@ -87,10 +91,33 @@ class StockResource extends Resource
                     ->form(fn (Stock $record) => [
                         Forms\Components\Placeholder::make('branch_name')->label('Cabang')
                             ->content($record->branch?->name ?? '-'),
-                        Forms\Components\TextInput::make('qty')->label('Jumlah terbuang')->numeric()->required()->minValue(0.0001),
+                        Forms\Components\TextInput::make('qty')->label('Jumlah terbuang')->required()
+                            ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                            ->rule(NumberInput::rule(maxDecimals: 4, min: '0.0001', max: '10000000'))
+                            ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 4))
+                            ->live(onBlur: true),
                         Forms\Components\Select::make('unit_id')->label('Satuan')->required()
                             ->options(fn () => Unit::orderBy('symbol')->pluck('symbol', 'id'))
-                            ->default($record->ingredient->base_unit_id),
+                            ->default($record->ingredient->base_unit_id)->live(),
+                        Forms\Components\Placeholder::make('preview_waste')->label('Ringkasan stok')
+                            ->content(function (Get $get) use ($record) {
+                                $sym = $record->ingredient->baseUnit?->symbol ?? '';
+                                $cur = NumberInput::formatDisplay($record->quantity);
+                                $q = NumberInput::parseOrNull($get('qty'), maxDecimals: 4);
+                                $unitId = $get('unit_id');
+                                if ($q === null || ! $unitId || bccomp($q, '0', 4) <= 0) {
+                                    return "Stok tersedia: {$cur} {$sym}";
+                                }
+                                try {
+                                    $base = app(UnitConverter::class)->toBase($q, (int) $unitId, $record->ingredient);
+                                    $after = bcsub((string) $record->quantity, $base, 4);
+                                    $warn = bccomp($after, '0', 4) < 0 ? ' (melebihi stok!)' : '';
+
+                                    return "Tersedia: {$cur} {$sym} | Dikurangi: ".NumberInput::formatDisplay($base)." {$sym} | Sisa: ".NumberInput::formatDisplay($after)." {$sym}{$warn}";
+                                } catch (ConversionException $e) {
+                                    return $e->getMessage();
+                                }
+                            }),
                         Forms\Components\Textarea::make('notes')->label('Alasan')->required()->rows(2),
                     ])
                     ->action(function (Stock $record, array $data) {
@@ -102,11 +129,36 @@ class StockResource extends Resource
                     ->form(fn (Stock $record) => [
                         Forms\Components\Placeholder::make('branch_name')->label('Cabang')
                             ->content($record->branch?->name ?? '-'),
-                        Forms\Components\TextInput::make('delta')->label('Perubahan stok (+ / -)')->numeric()->required()
-                            ->helperText('Positif menambah, negatif mengurangi. Untuk hitung fisik massal gunakan Stock Opname.'),
+                        Forms\Components\TextInput::make('delta')->label('Perubahan stok (+ / -)')->required()
+                            ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                            ->rule(NumberInput::rule(maxDecimals: 4, min: '-10000000', max: '10000000', allowNegative: true, nonZero: true))
+                            ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 4, allowNegative: true))
+                            ->helperText('Positif menambah, negatif mengurangi. Untuk hitung fisik massal gunakan Stock Opname.')
+                            ->live(onBlur: true),
                         Forms\Components\Select::make('unit_id')->label('Satuan')->required()
                             ->options(fn () => Unit::orderBy('symbol')->pluck('symbol', 'id'))
-                            ->default($record->ingredient->base_unit_id),
+                            ->default($record->ingredient->base_unit_id)->live(),
+                        Forms\Components\Placeholder::make('preview_adjust')->label('Ringkasan stok')
+                            ->content(function (Get $get) use ($record) {
+                                $sym = $record->ingredient->baseUnit?->symbol ?? '';
+                                $cur = NumberInput::formatDisplay($record->quantity);
+                                $d = NumberInput::parseOrNull($get('delta'), maxDecimals: 4, allowNegative: true);
+                                $unitId = $get('unit_id');
+                                if ($d === null || ! $unitId || bccomp($d, '0', 4) === 0) {
+                                    return "Stok saat ini: {$cur} {$sym}";
+                                }
+                                try {
+                                    $abs = app(UnitConverter::class)->toBase(ltrim($d, '-'), (int) $unitId, $record->ingredient);
+                                    $signed = str_starts_with($d, '-') ? bcmul($abs, '-1', 4) : $abs;
+                                    $after = bcadd((string) $record->quantity, $signed, 4);
+                                    $sign = bccomp($signed, '0', 4) > 0 ? '+' : '';
+                                    $warn = bccomp($after, '0', 4) < 0 ? ' (stok jadi minus!)' : '';
+
+                                    return "Saat ini: {$cur} {$sym} | Perubahan: {$sign}".NumberInput::formatDisplay($signed)." {$sym} | Saldo baru: ".NumberInput::formatDisplay($after)." {$sym}{$warn}";
+                                } catch (ConversionException $e) {
+                                    return $e->getMessage();
+                                }
+                            }),
                         Forms\Components\Textarea::make('notes')->label('Alasan')->required()->rows(2),
                     ])
                     ->action(function (Stock $record, array $data) {

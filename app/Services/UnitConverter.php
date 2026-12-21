@@ -234,10 +234,23 @@ class UnitConverter
     public static function normalize(string|int|float $value): string
     {
         if (is_float($value)) {
+            if (! is_finite($value)) {
+                return '0';
+            }
+
             return rtrim(rtrim(sprintf('%.10F', $value), '0'), '.') ?: '0';
         }
+        if (is_int($value)) {
+            return (string) $value;
+        }
         $value = trim((string) $value);
+        if ($value === '') {
+            return '0';
+        }
+        if (is_numeric($value)) {
+            return $value;
+        }
 
-        return is_numeric($value) ? $value : '0';
+        return \App\Support\NumberInput::parseOrNull($value, maxDecimals: 12, allowNegative: true) ?? '0';
     }
 }

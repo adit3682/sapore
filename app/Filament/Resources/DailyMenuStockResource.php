@@ -8,6 +8,7 @@ use App\Filament\Support\ScopesToBranch;
 use App\Models\DailyMenuStock;
 use App\Models\Menu;
 use App\Support\Access;
+use App\Support\NumberInput;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
@@ -46,7 +47,9 @@ class DailyMenuStockResource extends Resource
                 ->options(fn () => Menu::where('is_active', true)->orderBy('name')->pluck('name', 'id'))
                 ->disabled($locked)->dehydrated(fn (?Model $record) => $record === null),
             Forms\Components\TextInput::make('quota')->label('Kuota (porsi)')->required()
-                ->numeric()->integer()->minValue(0)
+                ->type('text')->extraInputAttributes(['inputmode' => 'numeric', 'autocomplete' => 'off'])
+                ->rule(NumberInput::rule(maxDecimals: 0, min: '0', max: '100000'))
+                ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 0))
                 ->helperText('Total porsi yang boleh dijual hari itu. Yang sudah terjual tidak berubah; menaikkan kuota menambah sisa.'),
         ])->columns(2);
     }

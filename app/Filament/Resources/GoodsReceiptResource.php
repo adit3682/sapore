@@ -11,7 +11,10 @@ use App\Models\GoodsReceipt;
 use App\Models\Ingredient;
 use App\Models\Supplier;
 use App\Models\Unit;
+use App\Exceptions\ConversionException;
 use App\Services\RecipeCostService;
+use App\Services\UnitConverter;
+use App\Support\NumberInput;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Forms\Get;
@@ -68,20 +71,45 @@ class GoodsReceiptResource extends Resource
                                     $set('unit_id', $ing->base_unit_id);
                                 }
                             })->columnSpan(3),
-                        Forms\Components\TextInput::make('qty')->label('Jumlah')->numeric()->required()
-                            ->minValue(0.0001)->live(onBlur: true)->columnSpan(2),
+                        Forms\Components\TextInput::make('qty')->label('Jumlah')->required()
+                            ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                            ->rule(NumberInput::rule(maxDecimals: 4, min: '0.0001', max: '10000000'))
+                            ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 4))
+                            ->helperText(function (Get $get) {
+                                $ingId = $get('ingredient_id');
+                                $unitId = $get('unit_id');
+                                $q = NumberInput::parseOrNull($get('qty'), maxDecimals: 4);
+                                if (! $ingId || ! $unitId || $q === null || bccomp($q, '0', 4) <= 0) {
+                                    return null;
+                                }
+                                $ing = Ingredient::with('baseUnit')->find($ingId);
+                                if (! $ing || ! $ing->baseUnit) {
+                                    return null;
+                                }
+                                try {
+                                    $base = app(UnitConverter::class)->toBase($q, (int) $unitId, $ing);
+
+                                    return '= '.NumberInput::formatDisplay($base).' '.$ing->baseUnit->symbol;
+                                } catch (ConversionException) {
+                                    return 'Konversi belum ada';
+                                }
+                            })
+                            ->live(onBlur: true)->columnSpan(2),
                         Forms\Components\Select::make('unit_id')->label('Satuan')->required()
                             ->options(fn () => Unit::orderBy('symbol')->pluck('symbol', 'id'))
                             ->live()->columnSpan(2),
-                        Forms\Components\TextInput::make('unit_price')->label('Harga / satuan')->numeric()->required()
-                            ->minValue(0)->prefix('Rp')->live(onBlur: true)->columnSpan(3),
+                        Forms\Components\TextInput::make('unit_price')->label('Harga / satuan')->required()
+                            ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                            ->rule(NumberInput::rule(maxDecimals: 4, min: '0', max: '1000000000'))
+                            ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 4))
+                            ->prefix('Rp')->live(onBlur: true)->columnSpan(3),
                         Forms\Components\Placeholder::make('subtotal')->label('Subtotal')
                             ->content(function (Get $get) {
-                                $q = $get('qty');
-                                $p = $get('unit_price');
+                                $q = NumberInput::parseOrNull($get('qty'), maxDecimals: 4);
+                                $p = NumberInput::parseOrNull($get('unit_price'), maxDecimals: 4);
 
-                                return is_numeric($q) && is_numeric($p)
-                                    ? RecipeCostService::rupiah(bcmul((string) $q, (string) $p, 2))
+                                return $q !== null && $p !== null
+                                    ? RecipeCostService::rupiah(bcmul($q, $p, 2))
                                     : '-';
                             })->columnSpan(2),
                     ])
@@ -91,8 +119,10 @@ class GoodsReceiptResource extends Resource
                     ->content(function (Get $get) {
                         $total = '0';
                         foreach ($get('items') ?? [] as $i) {
-                            if (is_numeric($i['qty'] ?? null) && is_numeric($i['unit_price'] ?? null)) {
-                                $total = bcadd($total, bcmul((string) $i['qty'], (string) $i['unit_price'], 2), 2);
+                            $q = NumberInput::parseOrNull($i['qty'] ?? null, maxDecimals: 4);
+                            $p = NumberInput::parseOrNull($i['unit_price'] ?? null, maxDecimals: 4);
+                            if ($q !== null && $p !== null) {
+                                $total = bcadd($total, bcmul($q, $p, 2), 2);
                             }
                         }
 

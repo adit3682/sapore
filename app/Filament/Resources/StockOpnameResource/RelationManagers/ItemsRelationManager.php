@@ -4,6 +4,7 @@ namespace App\Filament\Resources\StockOpnameResource\RelationManagers;
 
 use App\Enums\StockOpnameStatus;
 use App\Models\StockOpnameItem;
+use App\Support\NumberInput;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
 use Filament\Tables\Table;
@@ -21,6 +22,22 @@ class ItemsRelationManager extends RelationManager
         return false;
     }
 
+    /** Deteksi perubahan >= 10x atau <= 1/10x terhadap stok sistem (> 0) untuk mencegah salah ketik nol / koma. */
+    public static function isExtremeJump(StockOpnameItem $r): bool
+    {
+        if ($r->physical_qty === null || bccomp((string) $r->system_qty, '0', 4) <= 0) {
+            return false;
+        }
+        if (bccomp((string) $r->physical_qty, '0', 4) <= 0) {
+            return false;
+        }
+        $sys = (string) $r->system_qty;
+        $phys = (string) $r->physical_qty;
+
+        return bccomp($phys, bcmul($sys, '10', 4), 4) >= 0
+            || bccomp(bcmul($phys, '10', 4), $sys, 4) <= 0;
+    }
+
     public function table(Table $table): Table
     {
         $unit = fn (StockOpnameItem $r) => ' '.$r->ingredient->baseUnit?->symbol;
@@ -36,8 +53,16 @@ class ItemsRelationManager extends RelationManager
                     ->state(fn (StockOpnameItem $r) => $r->physical_qty === null && $r->opname->status === StockOpnameStatus::Draft
                         ? $r->currentStock() : $r->system_qty),
                 Tables\Columns\TextInputColumn::make('physical_qty')->label('Stok fisik')
-                    ->type('number')->extraInputAttributes(['step' => '0.0001', 'min' => '0'])
-                    ->rules(['nullable', 'numeric', 'min:0'])
+                    ->type('text')
+                    ->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off', 'placeholder' => 'Belum'])
+                    ->getStateUsing(fn (StockOpnameItem $r) => NumberInput::formatPlain($r->physical_qty))
+                    ->rules([NumberInput::rule(maxDecimals: 4, min: '0', max: '10000000')])
+                    ->updateStateUsing(function (StockOpnameItem $record, $state) {
+                        $normalized = NumberInput::dehydrate($state, maxDecimals: 4);
+                        $record->update(['physical_qty' => $normalized]);
+
+                        return NumberInput::formatPlain($normalized);
+                    })
                     ->disabled(fn (StockOpnameItem $r) => $r->opname->status !== StockOpnameStatus::Draft),
                 Tables\Columns\TextColumn::make('selisih')->label('Selisih')
                     ->state(function (StockOpnameItem $r) {
@@ -45,13 +70,17 @@ class ItemsRelationManager extends RelationManager
                             return null;
                         }
                         $d = bcsub((string) $r->physical_qty, (string) $r->system_qty, 4);
+                        $txt = (bccomp($d, '0', 4) > 0 ? '+' : '').rtrim(rtrim($d, '0'), '.') ?: '0';
 
-                        return (bccomp($d, '0', 4) > 0 ? '+' : '').rtrim(rtrim($d, '0'), '.') ?: '0';
+                        return self::isExtremeJump($r) ? "{$txt} (cek!)" : $txt;
                     })
                     ->placeholder('belum dihitung')
                     ->color(function (StockOpnameItem $r) {
                         if ($r->physical_qty === null) {
                             return 'gray';
+                        }
+                        if (self::isExtremeJump($r)) {
+                            return 'warning';
                         }
                         $c = bccomp((string) $r->physical_qty, (string) $r->system_qty, 4);
 

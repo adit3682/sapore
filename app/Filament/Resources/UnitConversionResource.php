@@ -6,6 +6,7 @@ use App\Filament\Support\ChecksAccess;
 use App\Filament\Resources\UnitConversionResource\Pages;
 use App\Models\UnitConversion;
 use App\Services\UnitConverter;
+use App\Support\NumberInput;
 use Filament\Notifications\Notification;
 use Filament\Forms;
 use Filament\Forms\Form;
@@ -39,7 +40,11 @@ class UnitConversionResource extends Resource
             Forms\Components\Select::make('to_unit_id')->label('Ke satuan')
                 ->relationship('toUnit', 'symbol')->required()->searchable()->preload()
                 ->different('from_unit_id'),
-            Forms\Components\TextInput::make('multiplier')->label('Pengali')->required()->numeric()->minValue(0.000001)
+            Forms\Components\TextInput::make('multiplier')->label('Pengali')->required()
+                ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                ->rule(NumberInput::rule(maxDecimals: 6, min: '0.000001', max: '1000000'))
+                ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 6))
                 ->helperText('1 [dari satuan] = [pengali] [ke satuan]. Contoh: 1 kg = 1000 g. Arah sebaliknya dihitung otomatis.'),
             Forms\Components\Select::make('ingredient_id')->label('Khusus bahan (opsional)')
                 ->relationship('ingredient', 'name')->searchable()->preload()

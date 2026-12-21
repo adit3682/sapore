@@ -8,6 +8,7 @@ use Filament\Forms;
 use App\Services\OrderReturnService;
 use App\Filament\Pages\ReceiptPage;
 use App\Support\Access;
+use App\Support\NumberInput;
 use App\Enums\OrderStatus;
 use App\Filament\Pages\PosPage;
 use App\Filament\Resources\OrderResource;
@@ -88,8 +89,11 @@ class ViewOrder extends ViewRecord
             ->action(function (array $data) {
                 $items = [];
                 foreach ($data as $key => $value) {
-                    if (str_starts_with($key, 'qty_') && is_numeric($value) && (float) $value > 0) {
-                        $items[] = ['order_item_id' => (int) substr($key, 4), 'qty' => $value];
+                    if (str_starts_with($key, 'qty_')) {
+                        $qty = NumberInput::parseOrNull($value, maxDecimals: 2);
+                        if ($qty !== null && bccomp($qty, '0', 2) > 0) {
+                            $items[] = ['order_item_id' => (int) substr($key, 4), 'qty' => $qty];
+                        }
                     }
                 }
 
@@ -128,8 +132,11 @@ class ViewOrder extends ViewRecord
                 continue;
             }
             $fields[] = Forms\Components\TextInput::make("qty_{$item->id}")
-                ->label("{$item->name} (sisa ".rtrim(rtrim($left, '0'), '.').')')
-                ->numeric()->minValue(0)->maxValue((float) $left)->default(0);
+                ->label("{$item->name} (sisa ".NumberInput::formatDisplay($left).')')
+                ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                ->rule(NumberInput::rule(maxDecimals: 2, min: '0', max: NumberInput::formatPlain($left)))
+                ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 2) ?? '0')
+                ->default('0');
         }
 
         $fields[] = Forms\Components\Select::make('mode')->label('Makanan yang diretur')->required()->default('waste')->native(false)

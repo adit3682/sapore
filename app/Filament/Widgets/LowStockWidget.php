@@ -4,6 +4,7 @@ namespace App\Filament\Widgets;
 
 use App\Enums\Role;
 use App\Support\Access;
+use App\Support\NumberInput;
 use App\Models\Stock;
 use App\Support\StockQueries;
 use App\Support\StockStatus;
@@ -36,11 +37,13 @@ class LowStockWidget extends TableWidget
             ->emptyStateHeading('Semua stok di atas minimum')
             ->columns([
                 Tables\Columns\TextColumn::make('ingredient.name')->label('Bahan'),
-                Tables\Columns\TextColumn::make('quantity')->label('Stok')->numeric(decimalPlaces: 2)
+                Tables\Columns\TextColumn::make('quantity')->label('Stok')
+                    ->formatStateUsing(fn ($state) => NumberInput::formatDisplay($state))
                     ->suffix(fn (Stock $r) => ' '.$r->ingredient->baseUnit?->symbol)
                     ->badge()
                     ->color(fn (Stock $r) => StockStatus::color(StockStatus::for($r->quantity, $r->ingredient->min_stock))),
-                Tables\Columns\TextColumn::make('ingredient.min_stock')->label('Min')->numeric(decimalPlaces: 2)
+                Tables\Columns\TextColumn::make('ingredient.min_stock')->label('Min')
+                    ->formatStateUsing(fn ($state) => NumberInput::formatDisplay($state))
                     ->suffix(fn (Stock $r) => ' '.$r->ingredient->baseUnit?->symbol)->color('gray'),
             ]);
     }

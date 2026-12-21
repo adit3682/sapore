@@ -8,6 +8,7 @@ use App\Filament\Resources\DiningTableResource;
 use App\Models\DiningTable;
 use App\Services\SettingsService;
 use App\Support\Access;
+use App\Support\NumberInput;
 use Filament\Actions;
 use Filament\Forms;
 use Filament\Notifications\Notification;
@@ -39,10 +40,19 @@ class ManageDiningTables extends ManageRecords
                         ->default(fn () => Access::branchScope(auth()->user()) ?? Access::branchOptions(auth()->user())->keys()->first())
                         ->disabled(fn () => Access::branchScope(auth()->user()) !== null)->dehydrated(),
                     Forms\Components\TextInput::make('prefix')->label('Awalan nama')->default('Meja ')->required()->maxLength(20),
-                    Forms\Components\TextInput::make('start')->label('Mulai dari nomor')->numeric()->integer()->default(1)->required()->minValue(0),
-                    Forms\Components\TextInput::make('count')->label('Jumlah meja')->numeric()->integer()->default(10)->required()->minValue(1)->maxValue(100),
+                    Forms\Components\TextInput::make('start')->label('Mulai dari nomor')->required()->default('1')
+                        ->type('text')->extraInputAttributes(['inputmode' => 'numeric', 'autocomplete' => 'off'])
+                        ->rule(NumberInput::rule(maxDecimals: 0, min: '0', max: '10000'))
+                        ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 0)),
+                    Forms\Components\TextInput::make('count')->label('Jumlah meja')->required()->default('10')
+                        ->type('text')->extraInputAttributes(['inputmode' => 'numeric', 'autocomplete' => 'off'])
+                        ->rule(NumberInput::rule(maxDecimals: 0, min: '1', max: '100'))
+                        ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 0)),
                     Forms\Components\TextInput::make('area')->label('Area')->maxLength(40),
-                    Forms\Components\TextInput::make('capacity')->label('Kapasitas tiap meja')->numeric()->integer()->default(4)->required()->minValue(1)->maxValue(100),
+                    Forms\Components\TextInput::make('capacity')->label('Kapasitas tiap meja')->required()->default('4')
+                        ->type('text')->extraInputAttributes(['inputmode' => 'numeric', 'autocomplete' => 'off'])
+                        ->rule(NumberInput::rule(maxDecimals: 0, min: '1', max: '100'))
+                        ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 0)),
                 ])
                 ->action(function (array $data) {
                     $made = 0;

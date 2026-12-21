@@ -89,9 +89,11 @@ class IngredientResource extends Resource
                 Tables\Columns\TextColumn::make('name')->label('Nama')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('category.name')->label('Kategori')->placeholder('-'),
                 Tables\Columns\TextColumn::make('stocks_sum_quantity')->label('Stok total')
-                    ->sum('stocks', 'quantity')->default(0)->numeric(decimalPlaces: 2)
+                    ->sum('stocks', 'quantity')->default(0)
+                    ->formatStateUsing(fn ($state) => NumberInput::formatDisplay($state ?? '0'))
                     ->suffix(fn (Ingredient $r) => ' '.$r->baseUnit?->symbol),
-                Tables\Columns\TextColumn::make('min_stock')->label('Min')->numeric(decimalPlaces: 2)
+                Tables\Columns\TextColumn::make('min_stock')->label('Min')
+                    ->formatStateUsing(fn ($state) => NumberInput::formatDisplay($state))
                     ->suffix(fn (Ingredient $r) => ' '.$r->baseUnit?->symbol),
                 Tables\Columns\TextColumn::make('avg_cost')->label('Harga rata-rata')
                     ->formatStateUsing(fn ($state, Ingredient $r) => RecipeCostService::rupiah($state).' / '.$r->baseUnit?->symbol),

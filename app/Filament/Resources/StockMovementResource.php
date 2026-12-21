@@ -3,6 +3,7 @@
 namespace App\Filament\Resources;
 
 use App\Support\Access;
+use App\Support\NumberInput;
 use App\Filament\Support\ScopesToBranch;
 use App\Filament\Support\ChecksAccess;
 use App\Enums\MovementType;
@@ -72,7 +73,8 @@ class StockMovementResource extends Resource
                         return (bccomp((string) $state, '0', 4) > 0 ? '+' : '').$n.' '.$r->ingredient->baseUnit?->symbol;
                     })
                     ->color(fn ($state) => bccomp((string) $state, '0', 4) >= 0 ? 'success' : 'danger'),
-                Tables\Columns\TextColumn::make('balance_after')->label('Saldo')->numeric(decimalPlaces: 2),
+                Tables\Columns\TextColumn::make('balance_after')->label('Saldo')
+                    ->formatStateUsing(fn ($state) => NumberInput::formatDisplay($state)),
                 Tables\Columns\TextColumn::make('notes')->label('Catatan')->limit(40)->placeholder('-'),
                 Tables\Columns\TextColumn::make('creator.name')->label('Oleh')->placeholder('-'),
             ])

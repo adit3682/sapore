@@ -3,6 +3,7 @@
 namespace App\Filament\Resources;
 
 use App\Support\Access;
+use App\Support\NumberInput;
 use App\Filament\Support\ChecksAccess;
 use App\Enums\RecipeStatus;
 use App\Filament\Resources\MenuResource\Pages;
@@ -56,7 +57,10 @@ class MenuResource extends Resource
                     ->imageResizeTargetWidth('800')->imageResizeTargetHeight('600')
                     ->helperText('JPG/PNG, maks. 2 MB. Otomatis dipotong rasio 4:3.'),
                 Forms\Components\TextInput::make('daily_quota')->label('Kuota harian default (porsi)')
-                    ->numeric()->integer()->minValue(0)
+                    ->type('text')->extraInputAttributes(['inputmode' => 'numeric', 'autocomplete' => 'off'])
+                    ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                    ->rule(NumberInput::rule(maxDecimals: 0, min: '0', max: '100000'))
+                    ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 0))
                     ->helperText('Kosongkan bila tidak dibatasi. Bila diisi, kuota ini dipakai otomatis tiap hari; ubah per hari di Penjualan > Stok Menu Harian.'),
             ])->columns(2),
             Forms\Components\Section::make('Resep & HPP')->schema([
@@ -67,8 +71,12 @@ class MenuResource extends Resource
             ]),
 
             Forms\Components\Section::make('Harga Jual & Margin')->schema([
-                Forms\Components\TextInput::make('selling_price')->label('Harga jual')->numeric()->required()
-                    ->minValue(0)->prefix('Rp')->live(onBlur: true),
+                Forms\Components\TextInput::make('selling_price')->label('Harga jual')->required()
+                    ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                    ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                    ->rule(NumberInput::rule(maxDecimals: 2, min: '0', max: '1000000000'))
+                    ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 2))
+                    ->prefix('Rp')->live(onBlur: true),
                 Forms\Components\Toggle::make('is_active')->label('Aktif')->default(true)->inline(false),
                 Forms\Components\Placeholder::make('summary')->label('')->columnSpanFull()
                     ->content(fn (Get $get) => self::summary($get)),
@@ -124,7 +132,7 @@ class MenuResource extends Resource
             return new HtmlString('<span style="color:#64707d">Pilih resep untuk melihat HPP.</span>');
         }
 
-        $state = app(MenuCostService::class)->summarize($recipe->cost_per_portion, $get('selling_price'));
+        $state = app(MenuCostService::class)->summarize($recipe->cost_per_portion, NumberInput::parseOrNull($get('selling_price'), maxDecimals: 2));
         $card = fn (string $label, string $value, string $color) => '<div style="flex:1;min-width:170px;padding:12px 16px;background:#efeae3;'
             ."border-left:4px solid {$color};border-radius:8px\"><div style=\"font-size:12px;color:#64707d\">{$label}</div>"
             .'<div style="font-size:20px;font-weight:700;color:#232d37">'.$value.'</div></div>';

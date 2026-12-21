@@ -7,6 +7,7 @@ use App\Filament\Support\ChecksAccess;
 use App\Filament\Support\ScopesToBranch;
 use App\Models\PaymentAccount;
 use App\Support\Access;
+use App\Support\NumberInput;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
@@ -54,7 +55,10 @@ class PaymentAccountResource extends Resource
                 ->placeholder('Semua cabang')
                 ->default(fn () => Access::branchScope(auth()->user()))
                 ->required($scoped)->disabled($scoped)->dehydrated(),
-            Forms\Components\TextInput::make('sort')->label('Urutan')->numeric()->integer()->default(0)->minValue(0),
+            Forms\Components\TextInput::make('sort')->label('Urutan')->default('0')
+                ->type('text')->extraInputAttributes(['inputmode' => 'numeric', 'autocomplete' => 'off'])
+                ->rule(NumberInput::rule(maxDecimals: 0, min: '0', max: '100000'))
+                ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 0) ?? '0'),
             Forms\Components\Toggle::make('is_active')->label('Aktif')->default(true),
         ])->columns(2);
     }

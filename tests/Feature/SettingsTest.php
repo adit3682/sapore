@@ -199,7 +199,7 @@ class SettingsTest extends TestCase
         Livewire::test(BusinessSettings::class)
             ->fillForm(['tax_rate' => 150, 'service_rate' => -1, 'food_cost_target' => 0])
             ->call('save')
-            ->assertHasFormErrors(['tax_rate' => 'max', 'service_rate' => 'min', 'food_cost_target' => 'min']);
+            ->assertHasFormErrors(['tax_rate', 'service_rate', 'food_cost_target']);
 
         $this->assertSame('10', $this->settings->taxRate());   // tidak ada yang tersimpan
     }

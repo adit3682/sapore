@@ -8,6 +8,7 @@ use App\Filament\Support\ScopesToBranch;
 use App\Models\Printer;
 use App\Services\PrintService;
 use App\Support\Access;
+use App\Support\NumberInput;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Notifications\Notification;
@@ -42,7 +43,10 @@ class PrinterResource extends Resource
             Forms\Components\TextInput::make('host')->label('Alamat IP / host')->required()->maxLength(100)
                 ->placeholder('192.168.1.50')->rule('regex:/^[A-Za-z0-9.\-]+$/')
                 ->helperText('Printer harus berada di jaringan yang sama dengan server, dengan IP tetap (atur di router atau printer).'),
-            Forms\Components\TextInput::make('port')->label('Port')->numeric()->integer()->required()->default(9100)->minValue(1)->maxValue(65535),
+            Forms\Components\TextInput::make('port')->label('Port')->required()->default('9100')
+                ->type('text')->extraInputAttributes(['inputmode' => 'numeric', 'autocomplete' => 'off'])
+                ->rule(NumberInput::rule(maxDecimals: 0, min: '1', max: '65535'))
+                ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 0)),
             Forms\Components\Select::make('paper')->label('Lebar kertas')->required()->native(false)
                 ->options([58 => '58 mm', 80 => '80 mm'])->default(80),
             Forms\Components\Toggle::make('is_active')->label('Aktif')->default(true),

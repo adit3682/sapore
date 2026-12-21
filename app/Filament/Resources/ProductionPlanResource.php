@@ -3,6 +3,7 @@
 namespace App\Filament\Resources;
 
 use App\Support\Access;
+use App\Support\NumberInput;
 use App\Filament\Support\ScopesToBranch;
 use App\Filament\Support\ChecksAccess;
 use App\Enums\PlanStatus;
@@ -74,8 +75,12 @@ class ProductionPlanResource extends Resource
                                     ? Package::where('is_active', true)->orderBy('name')->pluck('name', 'id')
                                     : Menu::where('is_active', true)->orderBy('name')->pluck('name', 'id'))
                                 ->columnSpan(5),
-                            Forms\Components\TextInput::make('qty')->label('Jumlah (porsi / paket)')->numeric()->required()
-                                ->minValue(1)->columnSpan(3),
+                            Forms\Components\TextInput::make('qty')->label('Jumlah (porsi / paket)')->required()
+                                ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                                ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                                ->rule(NumberInput::rule(maxDecimals: 2, min: '1', max: '100000'))
+                                ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 2))
+                                ->columnSpan(3),
                         ])
                         ->columns(11)->defaultItems(1)->minItems(1)
                         ->addActionLabel('+ Tambah Item')->reorderable(false),

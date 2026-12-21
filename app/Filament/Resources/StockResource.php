@@ -57,9 +57,11 @@ class StockResource extends Resource
                 Tables\Columns\TextColumn::make('branch.name')->label('Cabang')
                     ->visible(fn () => Access::branchScope(auth()->user()) === null)
                     ->badge(),
-                Tables\Columns\TextColumn::make('quantity')->label('Stok')->numeric(decimalPlaces: 2)->sortable()
+                Tables\Columns\TextColumn::make('quantity')->label('Stok')
+                    ->formatStateUsing(fn ($state) => NumberInput::formatDisplay($state))->sortable()
                     ->suffix(fn (Stock $r) => ' '.$r->ingredient->baseUnit?->symbol),
-                Tables\Columns\TextColumn::make('ingredient.min_stock')->label('Min')->numeric(decimalPlaces: 2)
+                Tables\Columns\TextColumn::make('ingredient.min_stock')->label('Min')
+                    ->formatStateUsing(fn ($state) => NumberInput::formatDisplay($state))
                     ->suffix(fn (Stock $r) => ' '.$r->ingredient->baseUnit?->symbol),
                 Tables\Columns\TextColumn::make('nilai')->label('Nilai')
                     ->state(fn (Stock $r) => RecipeCostService::rupiah(bcmul((string) $r->quantity, (string) $r->ingredient->avg_cost, 2))),

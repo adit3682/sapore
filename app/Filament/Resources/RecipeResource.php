@@ -9,6 +9,7 @@ use App\Models\Ingredient;
 use App\Models\Recipe;
 use App\Models\Unit;
 use App\Services\RecipeCostService;
+use App\Support\NumberInput;
 use Filament\Forms;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Get;
@@ -49,8 +50,12 @@ class RecipeResource extends Resource
                 Forms\Components\Select::make('status')->options(self::statusOptions())
                     ->default(RecipeStatus::Draft->value)->required()
                     ->helperText('Hanya resep Aktif yang bisa dipakai sebagai sub-resep dan menu.'),
-                Forms\Components\TextInput::make('yield_qty')->label('Yield (hasil jadi)')->numeric()
-                    ->required()->minValue(0.0001)->default(1)->live(onBlur: true),
+                Forms\Components\TextInput::make('yield_qty')->label('Yield (hasil jadi)')->required()
+                    ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                    ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                    ->rule(NumberInput::rule(maxDecimals: 4, min: '0.0001', max: '10000000'))
+                    ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 4))
+                    ->default('1')->live(onBlur: true),
                 Forms\Components\Select::make('yield_unit_id')->label('Satuan yield')
                     ->relationship('yieldUnit', 'symbol')->required()->searchable()->preload()
                     ->helperText('Contoh: 10 porsi, atau 2 kg untuk sub-resep seperti bumbu dasar.'),
@@ -100,8 +105,12 @@ class RecipeResource extends Resource
                                 }
                             })
                             ->columnSpan(3),
-                        Forms\Components\TextInput::make('qty')->label('Jumlah')->numeric()->required()
-                            ->minValue(0.0001)->live(onBlur: true)->columnSpan(2),
+                        Forms\Components\TextInput::make('qty')->label('Jumlah')->required()
+                            ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                            ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                            ->rule(NumberInput::rule(maxDecimals: 4, min: '0.0001', max: '10000000'))
+                            ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 4))
+                            ->live(onBlur: true)->columnSpan(2),
                         Forms\Components\Select::make('unit_id')->label('Satuan')
                             ->options(fn () => Unit::orderBy('symbol')->pluck('symbol', 'id'))
                             ->required()->live()->columnSpan(2),
@@ -135,7 +144,7 @@ class RecipeResource extends Resource
                 Tables\Columns\TextColumn::make('code')->label('Kode')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('name')->label('Nama')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('yield_qty')->label('Yield')
-                    ->formatStateUsing(fn ($state, Recipe $r) => rtrim(rtrim((string) $state, '0'), '.').' '.$r->yieldUnit?->symbol),
+                    ->formatStateUsing(fn ($state, Recipe $r) => NumberInput::formatDisplay($state).' '.$r->yieldUnit?->symbol),
                 Tables\Columns\TextColumn::make('total_cost')->label('Total HPP')
                     ->formatStateUsing(fn ($state) => RecipeCostService::rupiah($state)),
                 Tables\Columns\TextColumn::make('cost_per_portion')->label('HPP / porsi')
@@ -188,6 +197,9 @@ class RecipeResource extends Resource
     {
         $data['ingredient_id'] = $data['ingredient_id'] ?? null;
         $data['sub_recipe_id'] = $data['sub_recipe_id'] ?? null;
+        if (array_key_exists('qty', $data)) {
+            $data['qty'] = NumberInput::dehydrate($data['qty'], maxDecimals: 4) ?? $data['qty'];
+        }
 
         return $data;
     }
@@ -198,7 +210,7 @@ class RecipeResource extends Resource
         return collect($items)->map(fn ($i) => [
             'ingredient_id' => $i['ingredient_id'] ?? null,
             'sub_recipe_id' => $i['sub_recipe_id'] ?? null,
-            'qty' => $i['qty'] ?? 0,
+            'qty' => NumberInput::parseOrNull($i['qty'] ?? null, maxDecimals: 4) ?? '0',
             'unit_id' => $i['unit_id'] ?? null,
         ])->values()->all();
     }
@@ -225,8 +237,15 @@ class RecipeResource extends Resource
             }
         }
 
+        $yieldParsed = $yieldQty === null || $yieldQty === ''
+            ? '1'
+            : NumberInput::parseOrNull($yieldQty, maxDecimals: 4);
+        if ($yieldParsed === null || bccomp($yieldParsed, '0', 4) <= 0) {
+            return 'Yield tidak valid (harus angka lebih dari 0).';
+        }
+
         try {
-            $service->estimate($items, $yieldQty ?: 1, $recipeId);
+            $service->estimate($items, $yieldParsed, $recipeId);
         } catch (\Throwable $e) {
             return $e->getMessage();
         }
@@ -243,11 +262,11 @@ class RecipeResource extends Resource
     {
         $items = collect(self::normalizeItems($get('items') ?? []))
             ->filter(fn ($i) => (! empty($i['ingredient_id']) || ! empty($i['sub_recipe_id']))
-                && ! empty($i['unit_id']) && is_numeric($i['qty']))
+                && ! empty($i['unit_id']) && bccomp((string) $i['qty'], '0', 4) > 0)
             ->values()->all();
 
-        $yield = $get('yield_qty');
-        if (! is_numeric($yield) || (float) $yield <= 0) {
+        $yield = NumberInput::parseOrNull($get('yield_qty'), maxDecimals: 4);
+        if ($yield === null || bccomp($yield, '0', 4) <= 0) {
             return new HtmlString('<span style="color:#64707d">Isi yield terlebih dahulu.</span>');
         }
 

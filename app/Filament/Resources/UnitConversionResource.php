@@ -58,7 +58,8 @@ class UnitConversionResource extends Resource
         return $table
             ->columns([
                 Tables\Columns\TextColumn::make('fromUnit.symbol')->label('Dari')->badge(),
-                Tables\Columns\TextColumn::make('multiplier')->label('Pengali')->numeric(decimalPlaces: 6),
+                Tables\Columns\TextColumn::make('multiplier')->label('Pengali')
+                    ->formatStateUsing(fn ($state) => NumberInput::formatDisplay($state)),
                 Tables\Columns\TextColumn::make('toUnit.symbol')->label('Ke')->badge(),
                 Tables\Columns\TextColumn::make('ingredient.name')->label('Bahan')->placeholder('Umum'),
             ])

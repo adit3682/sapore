@@ -3,6 +3,7 @@
 namespace App\Filament\Resources;
 
 use App\Support\Access;
+use App\Support\NumberInput;
 use App\Filament\Support\ChecksAccess;
 use App\Filament\Resources\PackageResource\Pages;
 use App\Models\Menu;
@@ -42,8 +43,12 @@ class PackageResource extends Resource
                 Forms\Components\TextInput::make('name')->label('Nama paket')->required()->maxLength(255),
                 Forms\Components\TextInput::make('code')->label('Kode')->required()->maxLength(30)
                     ->unique(ignoreRecord: true)->placeholder('PKT-001'),
-                Forms\Components\TextInput::make('selling_price')->label('Harga jual')->numeric()->required()
-                    ->minValue(0)->prefix('Rp')->live(onBlur: true),
+                Forms\Components\TextInput::make('selling_price')->label('Harga jual')->required()
+                    ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                    ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                    ->rule(NumberInput::rule(maxDecimals: 2, min: '0', max: '1000000000'))
+                    ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 2))
+                    ->prefix('Rp')->live(onBlur: true),
                 Forms\Components\Toggle::make('is_active')->label('Aktif')->default(true)->inline(false),
                 Forms\Components\FileUpload::make('image_path')->label('Foto paket')->image()
                     ->disk('public')->directory('package-images')->visibility('public')->maxSize(2048)
@@ -57,8 +62,12 @@ class PackageResource extends Resource
                         Forms\Components\Select::make('menu_id')->label('Menu')->required()
                             ->options(fn () => Menu::where('is_active', true)->orderBy('name')->pluck('name', 'id'))
                             ->searchable()->live()->columnSpan(8),
-                        Forms\Components\TextInput::make('qty')->label('Jumlah')->numeric()->required()
-                            ->default(1)->minValue(0.01)->live(onBlur: true)->columnSpan(4),
+                        Forms\Components\TextInput::make('qty')->label('Jumlah')->required()
+                            ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                            ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                            ->rule(NumberInput::rule(maxDecimals: 2, min: '0.01', max: '10000'))
+                            ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 2))
+                            ->default('1')->live(onBlur: true)->columnSpan(4),
                     ])
                     ->columns(12)->defaultItems(1)->minItems(1)->live()
                     ->addActionLabel('+ Tambah Menu')->reorderable(false),
@@ -110,7 +119,9 @@ class PackageResource extends Resource
 
     private static function summary(Get $get): HtmlString
     {
-        $items = collect($get('items') ?? [])->filter(fn ($i) => ! empty($i['menu_id']) && is_numeric($i['qty'] ?? null));
+        $items = collect($get('items') ?? [])
+            ->map(fn ($i) => ['menu_id' => $i['menu_id'] ?? null, 'qty' => NumberInput::parseOrNull($i['qty'] ?? null, maxDecimals: 2)])
+            ->filter(fn ($i) => ! empty($i['menu_id']) && $i['qty'] !== null && bccomp($i['qty'], '0', 2) > 0);
         if ($items->isEmpty()) {
             return new HtmlString('<span style="color:#64707d">Tambahkan menu untuk melihat HPP paket.</span>');
         }
@@ -121,11 +132,11 @@ class PackageResource extends Resource
         $total = '0';
         foreach ($items as $i) {
             if ($m = $menus[$i['menu_id']] ?? null) {
-                $total = bcadd($total, bcmul($svc->menuCost($m), (string) $i['qty'], 4), 4);
+                $total = bcadd($total, bcmul($svc->menuCost($m), $i['qty'], 4), 4);
             }
         }
 
-        $state = $svc->summarize($total, $get('selling_price'));
+        $state = $svc->summarize($total, NumberInput::parseOrNull($get('selling_price'), maxDecimals: 2));
         $good = bccomp($state['margin'], '0', 2) >= 0;
 
         $html = '<div style="display:flex;gap:12px;flex-wrap:wrap">'

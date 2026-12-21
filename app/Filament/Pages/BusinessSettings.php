@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Models\Branch;
 use App\Services\SettingsService;
 use App\Support\Access;
+use App\Support\NumberInput;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Notifications\Notification;
@@ -40,9 +41,9 @@ class BusinessSettings extends Page
         $receipt = $s->receipt();
 
         $this->form->fill([
-            'tax_rate' => $s->taxRate(),
-            'service_rate' => $s->serviceRate(),
-            'food_cost_target' => $s->foodCostTarget(),
+            'tax_rate' => NumberInput::formatPlain($s->taxRate()),
+            'service_rate' => NumberInput::formatPlain($s->serviceRate()),
+            'food_cost_target' => NumberInput::formatPlain($s->foodCostTarget()),
             'receipt_name' => $receipt['name'],
             'receipt_footer' => $receipt['footer'],
             'receipt_paper' => $receipt['paper'],
@@ -59,17 +60,29 @@ class BusinessSettings extends Page
             Forms\Components\Section::make('Pajak dan service charge')
                 ->description('Persen dari subtotal, berlaku untuk order baru di semua cabang kecuali cabang yang punya tarif sendiri (Pengaturan > Cabang). Order yang sudah dibuat atau dibayar tidak berubah. Isi 0 bila tidak dipungut.')
                 ->schema([
-                    Forms\Components\TextInput::make('tax_rate')->label('Pajak (PB1/PPN)')
-                        ->numeric()->required()->minValue(0)->maxValue(100)->step(0.01)->suffix('%'),
-                    Forms\Components\TextInput::make('service_rate')->label('Service charge')
-                        ->numeric()->required()->minValue(0)->maxValue(100)->step(0.01)->suffix('%'),
+                    Forms\Components\TextInput::make('tax_rate')->label('Pajak (PB1/PPN)')->required()
+                        ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                        ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                        ->rule(NumberInput::rule(maxDecimals: 2, min: '0', max: '100'))
+                        ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 2))
+                        ->suffix('%'),
+                    Forms\Components\TextInput::make('service_rate')->label('Service charge')->required()
+                        ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                        ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                        ->rule(NumberInput::rule(maxDecimals: 2, min: '0', max: '100'))
+                        ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 2))
+                        ->suffix('%'),
                 ])->columns(2),
 
             Forms\Components\Section::make('Target food cost')
                 ->description('Menu dan laporan di atas angka ini ditandai merah. Food cost = HPP dibagi penjualan neto.')
                 ->schema([
-                    Forms\Components\TextInput::make('food_cost_target')->label('Target food cost')
-                        ->numeric()->required()->minValue(1)->maxValue(100)->step(0.1)->suffix('%'),
+                    Forms\Components\TextInput::make('food_cost_target')->label('Target food cost')->required()
+                        ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
+                        ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                        ->rule(NumberInput::rule(maxDecimals: 1, min: '1', max: '100'))
+                        ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 1))
+                        ->suffix('%'),
                 ]),
 
             Forms\Components\Section::make('Manajemen meja')
@@ -86,7 +99,11 @@ class BusinessSettings extends Page
                         ])
                         ->visible(fn (\Filament\Forms\Get $get) => (bool) $get('table_management')),
                     Forms\Components\TextInput::make('table_release_minutes')->label('Kosongkan otomatis setelah (menit)')
-                        ->numeric()->integer()->minValue(0)->maxValue(720)->default(0)
+                        ->type('text')->extraInputAttributes(['inputmode' => 'numeric', 'autocomplete' => 'off'])
+                        ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
+                        ->rule(NumberInput::rule(maxDecimals: 0, min: '0', max: '720'))
+                        ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 0) ?? '0')
+                        ->default('0')
                         ->helperText('0 = hanya manual (tombol Kosongkan). Mis. 90 = meja kosong lagi 90 menit setelah dibayar.')
                         ->visible(fn (\Filament\Forms\Get $get) => (bool) $get('table_management') && $get('table_release') !== 'on_payment'),
                 ]),

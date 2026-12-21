@@ -7,6 +7,7 @@ use App\Filament\Support\ChecksAccess;
 use App\Filament\Support\ScopesToBranch;
 use App\Models\DiningTable;
 use App\Support\Access;
+use App\Support\NumberInput;
 use Closure;
 use Filament\Forms;
 use Filament\Forms\Form;
@@ -47,8 +48,11 @@ class DiningTableResource extends Resource
                     },
                 ]),
             Forms\Components\TextInput::make('area')->label('Area')->maxLength(40)->placeholder('Indoor, Outdoor, VIP, Lantai 2'),
-            Forms\Components\TextInput::make('capacity')->label('Kapasitas (kursi)')->numeric()->integer()->required()
-                ->minValue(1)->maxValue(100)->default(4),
+            Forms\Components\TextInput::make('capacity')->label('Kapasitas (kursi)')->required()
+                ->type('text')->extraInputAttributes(['inputmode' => 'numeric', 'autocomplete' => 'off'])
+                ->rule(NumberInput::rule(maxDecimals: 0, min: '1', max: '100'))
+                ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 0))
+                ->default('4'),
             Forms\Components\Toggle::make('is_active')->label('Tersedia untuk kasir')->default(true)
                 ->helperText('Matikan HANYA bila meja ditutup (rusak/direnovasi). Kosong atau terisi tidak diatur di sini: itu otomatis mengikuti order di kasir (dan tombol Kosongkan setelah pelanggan pergi).'),
         ])->columns(2);

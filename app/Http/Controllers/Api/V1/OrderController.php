@@ -7,6 +7,7 @@ use App\Http\Requests\Api\V1\OrderActionRequest;
 use App\Http\Requests\Api\V1\PayOrderRequest;
 use App\Http\Requests\Api\V1\ReturnOrderRequest;
 use App\Http\Requests\Api\V1\StoreOrderRequest;
+use App\Http\Requests\Api\V1\VoidOrderRequest;
 use App\Http\Resources\Api\V1\OrderResource;
 use App\Models\Order;
 use App\Services\OrderReturnService;
@@ -73,7 +74,14 @@ class OrderController extends Controller
     {
         $order = $this->find($request, $uuid);
         try {
-            $order = $this->orders->replaceItems($order, $request->validated('items'), $request->orderHeader());
+            $order = $this->orders->replaceItems(
+                $order,
+                $request->validated('items'),
+                $request->orderHeader(),
+                $request->validated('mode'),
+                $request->validated('reason'),
+                $request->user()->id,
+            );
         } catch (\Throwable $e) {
             return $this->fail($e, $order);
         }
@@ -94,12 +102,17 @@ class OrderController extends Controller
         return (new OrderResource($order))->response();
     }
 
-    public function void(OrderActionRequest $request, string $uuid): JsonResponse
+    public function void(VoidOrderRequest $request, string $uuid): JsonResponse
     {
         $order = $this->find($request, $uuid);
 
         try {
-            $order = $this->orders->void($order);
+            $order = $this->orders->void(
+                $order,
+                $request->validated('mode') ?? 'waste',
+                $request->validated('reason'),
+                $request->user()->id,
+            );
         } catch (\Throwable $e) {
             return $this->fail($e, $order);
         }

@@ -78,6 +78,60 @@ class PrintService
         return $added ? $this->enqueueKitchen($order, $added, 'TAMBAHAN', $by) : collect();
     }
 
+    /**
+     * Item yang dikurangi atau dihapus pada order yang sudah tersimpan (mode "saat order dibuat").
+     *
+     * @param  array<string, array{type: string, id: int, name: string, qty: float}>  $beforeItems
+     * @return Collection<int, PrintJob>
+     */
+    public function kitchenReductions(Order $order, array $beforeItems, string $mode = 'waste', ?string $reason = null, ?User $by = null): Collection
+    {
+        $s = app(SettingsService::class);
+        if (! $s->kitchenEnabled() || $s->kitchenTrigger() !== 'on_order') {
+            return collect();
+        }
+        $order->loadMissing(['items', 'branch', 'cashier']);
+        $after = [];
+        foreach ($order->items as $i) {
+            $k = "{$i->item_type}:{$i->item_id}";
+            $after[$k] = ($after[$k] ?? 0.0) + (float) $i->qty;
+        }
+        $reduced = [];
+        foreach ($beforeItems as $key => $item) {
+            $diff = (float) $item['qty'] - ($after[$key] ?? 0.0);
+            if ($diff > 0.0001) {
+                $reduced[] = ['type' => $item['type'], 'id' => $item['id'], 'name' => $item['name'], 'qty' => $diff];
+            }
+        }
+        if (! $reduced) {
+            return collect();
+        }
+        $label = $mode === 'restock' ? 'BATAL (BELUM)' : 'BATAL (WASTE)';
+
+        return $this->enqueueKitchen($order, $reduced, $label, $by);
+    }
+
+    /**
+     * Tiket pembatalan seluruh order ke dapur (hanya mode "saat order dibuat").
+     *
+     * @return Collection<int, PrintJob>
+     */
+    public function kitchenCancellation(Order $order, string $mode = 'waste', ?string $reason = null, ?User $by = null): Collection
+    {
+        $s = app(SettingsService::class);
+        if (! $s->kitchenEnabled() || $s->kitchenTrigger() !== 'on_order') {
+            return collect();
+        }
+        $order->loadMissing(['items', 'branch', 'cashier']);
+        $lines = $order->items->map(fn ($i) => ['type' => $i->item_type, 'id' => $i->item_id, 'name' => $i->name, 'qty' => $i->qty])->all();
+        if (! $lines) {
+            return collect();
+        }
+        $label = $mode === 'restock' ? 'BATAL ORDER' : 'BATAL WASTE';
+
+        return $this->enqueueKitchen($order, $lines, $label, $by);
+    }
+
     /** Struk kasir (order/retur) ke printer peran "Kasir". Null bila cabang belum punya printer kasir aktif. */
     public function receiptFromData(array $data, int $branchId, ?int $orderId, ?User $by = null): ?PrintJob
     {

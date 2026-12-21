@@ -88,6 +88,38 @@ class DailyStockService
     }
 
     /**
+     * Ubah pesanan dengan mode waste: hanya memesan selisih kenaikan porsi; porsi yang turun TIDAK dilepas
+     * dan dikembalikan agar tercatat di orders.wasted_portions.
+     *
+     * @param  array<int, array{type: string, id: int|string, qty: int|float|string}>  $oldLines
+     * @param  array<int, array{type: string, id: int|string, qty: int|float|string}>  $newLines
+     * @return array<int, int> menu_id => jumlah porsi terbuang
+     */
+    public function reserveDelta(int $branchId, string $date, array $oldLines, array $newLines, ?int $exceptOrderId = null): array
+    {
+        $oldDemand = $this->demand($oldLines);
+        $newDemand = $this->demand($newLines);
+        $addLines = [];
+        $wasted = [];
+
+        foreach (array_unique(array_merge(array_keys($oldDemand), array_keys($newDemand))) as $menuId) {
+            $diff = ($newDemand[$menuId] ?? 0) - ($oldDemand[$menuId] ?? 0);
+            if ($diff > 0) {
+                $addLines[] = ['type' => 'menu', 'id' => (int) $menuId, 'qty' => $diff];
+            } elseif ($diff < 0) {
+                $wasted[(int) $menuId] = -$diff;
+            }
+        }
+
+        if ($addLines) {
+            // null agar saat baris kuota dibuat ulang, porsi lama order ini tetap ikut terhitung sebelum ditambah delta
+            $this->reserve($branchId, $date, $addLines, null);
+        }
+
+        return $wasted;
+    }
+
+    /**
      * Sisa porsi untuk katalog kasir. Kunci: "menu-{id}" dan "package-{id}"; item tanpa batas tidak ikut.
      *
      * @return array<string, int>
@@ -186,12 +218,21 @@ class DailyStockService
     {
         $orders = Order::with(['items', 'returns.items'])
             ->where('branch_id', $branchId)->whereDate('created_at', $date)
-            ->where('status', '!=', OrderStatus::Void->value)
-            ->when($exceptOrderId, fn ($q, $id) => $q->whereKeyNot($id))
             ->get();
 
         $lines = [];
+        $extraWaste = [];
         foreach ($orders as $order) {
+            foreach ((array) ($order->wasted_portions ?? []) as $menuId => $portions) {
+                $extraWaste[(int) $menuId] = ($extraWaste[(int) $menuId] ?? 0) + (int) $portions;
+            }
+            if ($exceptOrderId && $order->id === $exceptOrderId) {
+                continue;
+            }
+            // order void hanya tetap dihitung bila dibatalkan sebagai waste (sudah dimasak)
+            if ($order->status === OrderStatus::Void && $order->void_mode !== 'waste') {
+                continue;
+            }
             foreach ($order->items as $i) {
                 $lines[] = ['type' => $i->item_type, 'id' => $i->item_id, 'qty' => (float) $i->qty];
             }
@@ -205,7 +246,15 @@ class DailyStockService
             }
         }
 
-        return $this->demand($lines);
+        $totals = $this->demand($lines);
+        foreach ($extraWaste as $menuId => $portions) {
+            if ($portions > 0) {
+                $totals[$menuId] = ($totals[$menuId] ?? 0) + $portions;
+            }
+        }
+        ksort($totals);
+
+        return $totals;
     }
 
     private function lockedRow(int $branchId, string $date, Menu $menu, ?int $exceptOrderId = null): ?DailyMenuStock

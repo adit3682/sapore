@@ -109,4 +109,18 @@ class OrderUpdateApiTest extends TestCase
             ->assertJsonPath('dining_table_id', null);
         $this->assertSame('free', $b->fresh()->occupancy());
     }
+
+    public function test_void_defaults_to_waste_for_legacy_clients_and_accepts_restock(): void
+    {
+        $legacy = $this->open();
+        $this->postJson("/api/v1/orders/{$legacy}/void")->assertOk()
+            ->assertJsonPath('status', 'void')
+            ->assertJsonPath('void_mode', 'waste');
+
+        $restock = $this->open();
+        $this->postJson("/api/v1/orders/{$restock}/void", ['mode' => 'restock', 'reason' => 'Belum dimasak'])->assertOk()
+            ->assertJsonPath('status', 'void')
+            ->assertJsonPath('void_mode', 'restock')
+            ->assertJsonPath('void_reason', 'Belum dimasak');
+    }
 }

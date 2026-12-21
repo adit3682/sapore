@@ -153,7 +153,7 @@ class PosApiTest extends TestCase
         $this->postJson('/api/v1/orders', $this->payload($uuid))->assertCreated()->assertJsonPath('status', 'open');
 
         $this->getJson("/api/v1/orders/{$uuid}")->assertOk()->assertJsonPath('table_label', '07');
-        $this->postJson("/api/v1/orders/{$uuid}/void")->assertOk()->assertJsonPath('status', 'void');
+        $this->postJson("/api/v1/orders/{$uuid}/void", ['mode' => 'restock', 'reason' => 'Belum dimasak'])->assertOk()->assertJsonPath('status', 'void');
         $this->postJson("/api/v1/orders/{$uuid}/pay", ['method' => 'qris'])->assertStatus(422);
         $this->assertEquals(10, $this->berasQty());
     }

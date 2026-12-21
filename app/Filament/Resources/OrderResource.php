@@ -11,6 +11,7 @@ use App\Models\Order;
 use App\Services\RecipeCostService;
 use App\Services\OrderService;
 use App\Support\Access;
+use Filament\Forms;
 use Filament\Infolists;
 use Filament\Infolists\Infolist;
 use Filament\Notifications\Notification;
@@ -82,6 +83,19 @@ class OrderResource extends Resource
                     Infolists\Components\TextEntry::make('line_total')->label('Subtotal')->formatStateUsing($rp),
                 ])->columns(4),
             ]),
+            Infolists\Components\Section::make('Pembatalan')
+                ->visible(fn ($record) => $record->status === OrderStatus::Void)
+                ->schema([
+                    Infolists\Components\TextEntry::make('void_mode')->label('Kondisi makanan')
+                        ->formatStateUsing(fn ($state) => match ($state) {
+                            'restock' => 'Belum dimasak (kembali ke stok)',
+                            'waste' => 'Sudah dimasak (waste)',
+                            default => '-',
+                        }),
+                    Infolists\Components\TextEntry::make('voided_at')->label('Waktu batal')->dateTime('d M Y H:i')->placeholder('-'),
+                    Infolists\Components\TextEntry::make('voidedBy.name')->label('Dibatalkan oleh')->placeholder('-'),
+                    Infolists\Components\TextEntry::make('void_reason')->label('Alasan')->placeholder('-')->columnSpanFull(),
+                ])->columns(3),
             Infolists\Components\Section::make('Retur')
                 ->visible(fn ($record) => $record->returns->isNotEmpty())
                 ->schema([
@@ -149,15 +163,26 @@ class OrderResource extends Resource
             ->actions([
                 Tables\Actions\ViewAction::make(),
                 Tables\Actions\Action::make('void')->label('Batalkan')->icon('heroicon-o-x-circle')->color('danger')
-                    ->requiresConfirmation()
                     ->modalHeading('Batalkan Order')
-                    ->modalDescription('Order yang dibatalkan tidak lagi dianggap sebagai pesanan aktif.')
+                    ->modalDescription('Pilih apakah makanan sudah dimasak atau belum agar stok & kuota porsi tetap akurat.')
+                    ->modalSubmitActionLabel('Batalkan Order')
+                    ->form([
+                        Forms\Components\Radio::make('mode')->label('Kondisi makanan')->required()->default('waste')
+                            ->options([
+                                'waste' => 'Sudah dimasak (catat sebagai waste, porsi tidak kembali)',
+                                'restock' => 'Belum dimasak (bahan & kuota porsi kembali ke stok)',
+                            ]),
+                        Forms\Components\Textarea::make('reason')->label('Alasan pembatalan')
+                            ->required()->minLength(3)->maxLength(500)->rows(2),
+                    ])
                     ->visible(fn (Order $record) => Access::can(auth()->user(), 'orders', 'void')
                         && $record->status === OrderStatus::Open)
-                    ->action(function (Order $record) {
+                    ->action(function (Order $record, array $data) {
                         try {
-                            app(OrderService::class)->void($record);
-                            Notification::make()->success()->title('Order dibatalkan')->send();
+                            app(OrderService::class)->void($record, $data['mode'], $data['reason'], auth()->id());
+                            Notification::make()->success()->title('Order dibatalkan')
+                                ->body($data['mode'] === 'waste' ? 'Bahan dicatat sebagai waste.' : 'Bahan & kuota porsi dikembalikan.')
+                                ->send();
                         } catch (\Throwable $e) {
                             Notification::make()->danger()->title('Gagal')->body($e->getMessage())->send();
                         }

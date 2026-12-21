@@ -14,6 +14,7 @@ class Order extends Model
         'uuid', 'number', 'branch_id', 'cashier_id', 'order_type', 'table_label', 'status',
         'subtotal', 'tax_rate', 'tax_amount', 'service_rate', 'service_amount', 'total',
         'payment_method', 'amount_paid', 'change_amount', 'refunded_total', 'paid_at', 'notes',
+        'void_mode', 'void_reason', 'voided_by', 'voided_at', 'wasted_portions',
     ];
 
     protected $casts = [
@@ -29,6 +30,8 @@ class Order extends Model
         'change_amount' => 'decimal:2',
         'refunded_total' => 'decimal:2',
         'paid_at' => 'datetime',
+        'voided_at' => 'datetime',
+        'wasted_portions' => 'array',
     ];
 
     protected static function booted(): void
@@ -67,6 +70,11 @@ class Order extends Model
     public function cashier(): BelongsTo
     {
         return $this->belongsTo(User::class, 'cashier_id');
+    }
+
+    public function voidedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'voided_by');
     }
 
     /**

@@ -23,6 +23,8 @@ class UpdateOrderRequest extends FormRequest
             'items.*.type' => ['required', 'in:menu,package'],
             'items.*.id' => ['required', 'integer'],
             'items.*.qty' => ['required', 'integer', 'min:1', 'max:999'],
+            'mode' => ['nullable', 'in:waste,restock'],
+            'reason' => ['nullable', 'string', 'min:3', 'max:500'],
         ];
     }
 

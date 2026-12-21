@@ -246,15 +246,15 @@ class OrderReturnTest extends TestCase
         $this->assertEquals(240000, (float) $day['subtotal']);   // 400.000 - 160.000
         $this->assertEquals(24000, (float) $day['tax']);
         $this->assertEquals(276000, (float) $day['total']);      // 460.000 - 184.000
-        $this->assertEquals(50676, (float) $day['cost']);        // 84.460 - 33.784
-        $this->assertEquals(189324, (float) $day['margin']);
+        $this->assertEquals(84460, (float) $day['cost']);        // retur waste: HPP tetap dibebankan
+        $this->assertEquals(155540, (float) $day['margin']);     // 240.000 - 84.460
         $this->assertEquals(160000, (float) $day['returns']);
         $this->assertEquals(1, $day['orders']);
 
         $margin = $reports->menuMargin($from, $to, null);
         $this->assertEquals(6, (float) $margin['rows'][0]['qty']);
         $this->assertEquals(240000, (float) $margin['rows'][0]['revenue']);
-        $this->assertEquals(50676, (float) $margin['rows'][0]['cost']);
+        $this->assertEquals(84460, (float) $margin['rows'][0]['cost']);
 
         // pemakaian bahan: terpakai neto 0,9 kg (1,5 - 0,6) dan waste 0,6 kg
         $usage = collect($reports->ingredientUsage($from, $to, null)['rows'])->firstWhere('code', 'BB-050');

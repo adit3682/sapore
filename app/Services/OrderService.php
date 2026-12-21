@@ -2,17 +2,17 @@
 
 namespace App\Services;
 
-use App\Models\Branch;
-use App\Support\Access;
 use App\Enums\MovementType;
 use App\Enums\OrderStatus;
 use App\Enums\Role;
+use App\Models\Branch;
 use App\Models\Ingredient;
 use App\Models\Menu;
 use App\Models\Order;
 use App\Models\Package;
 use App\Models\StockMovement;
 use App\Models\User;
+use App\Support\Access;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use RuntimeException;
@@ -21,14 +21,17 @@ use RuntimeException;
  * Penjualan (POS). Seluruh aturan ada di sini; halaman Kasir web dan API /api/v1 hanya memanggilnya.
  *
  * - Harga SELALU dibaca dari database (klien hanya mengirim jenis, id, jumlah).
- * - Stok bahan berkurang sejak order DISIMPAN (BOM Explosion + StockService). Ubah order = selisihnya saja,
- *   batal (void) = bahan kembali. Bayar tidak memotong lagi.
+ * - Stok bahan berkurang sejak order DISIMPAN (BOM Explosion + StockService).
+ *   Ubah/kurangi/void mode "restock" mengembalikan bahan & porsi; mode "waste" mencatat return + waste
+ *   (reference_type = "order_waste" agar tidak mengacaukan saldo $taken) dan tidak melepas kuota porsi.
  * - Kasir tidak boleh terhenti karena stok sistem kosong, jadi pemotongan memakai allow_negative.
  *   Selisihnya terlihat di Stok Bahan dan dikoreksi lewat Stock Opname.
  * - create() dan pay() idempoten (uuid order): pengiriman ulang dari APK yang koneksinya putus-nyambung aman.
  */
 class OrderService
 {
+    public const VOID_MODES = ['waste', 'restock'];
+
     public function __construct(
         private readonly BomExplosionService $bom,
         private readonly StockService $stock,
@@ -169,27 +172,61 @@ class OrderService
     }
 
     /** Ganti isi order yang masih Open (dipakai saat order tersimpan dilanjutkan di kasir). */
-    public function replaceItems(Order $order, array $lines, array $header = []): Order
-    {
+    public function replaceItems(
+        Order $order,
+        array $lines,
+        array $header = [],
+        ?string $reductionMode = null,
+        ?string $reductionReason = null,
+        ?int $actorId = null,
+    ): Order {
         if (! $lines) {
             throw new InvalidArgumentException('Order harus berisi minimal satu item.');
         }
+        $mode = $this->validateVoidMode($reductionMode ?? 'waste');
+        $reason = $this->normalizeReason($reductionReason);
         $calc = $this->calculate($lines, $order->branch_id);
-        $before = $order->items()->get()->mapWithKeys(fn ($i) => ["{$i->item_type}:{$i->item_id}" => (float) $i->qty])->all();
 
+        $before = [];
+        $beforeItems = [];
         $crossings = [];
 
-        $updated = DB::transaction(function () use ($order, $calc, $header, &$crossings) {
+        $updated = DB::transaction(function () use ($order, $calc, $header, $mode, $reason, $actorId, &$before, &$beforeItems, &$crossings) {
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
             $this->assertOpen($order);
 
+            $oldRows = $order->items()->get();
+            $oldLines = $oldRows->map(fn ($i) => [
+                'type' => $i->item_type, 'id' => $i->item_id, 'qty' => $i->qty,
+            ])->all();
+            foreach ($oldRows as $i) {
+                $k = "{$i->item_type}:{$i->item_id}";
+                $before[$k] = ($before[$k] ?? 0.0) + (float) $i->qty;
+                $beforeItems[$k] = [
+                    'type' => $i->item_type,
+                    'id' => (int) $i->item_id,
+                    'name' => $i->name,
+                    'qty' => ($beforeItems[$k]['qty'] ?? 0.0) + (float) $i->qty,
+                ];
+            }
+            $oldItems = $this->signature($order->setRelation('items', $oldRows));
+
             $daily = app(DailyStockService::class);
             $date = $order->created_at->toDateString();
-            $daily->release($order->branch_id, $date, $order->items->map(fn ($i) => [
-                'type' => $i->item_type, 'id' => $i->item_id, 'qty' => $i->qty,
-            ])->all());
-            $daily->reserve($order->branch_id, $date, $calc['lines'], $order->id);
-            $oldItems = $this->signature($order);
+            if ($mode === 'restock') {
+                $daily->release($order->branch_id, $date, $oldLines);
+                $daily->reserve($order->branch_id, $date, $calc['lines'], $order->id);
+            } else {
+                $wastedDelta = $daily->reserveDelta($order->branch_id, $date, $oldLines, $calc['lines'], $order->id);
+                if ($wastedDelta) {
+                    $wasted = (array) ($order->wasted_portions ?? []);
+                    foreach ($wastedDelta as $menuId => $qty) {
+                        $key = (string) $menuId;
+                        $wasted[$key] = (int) ($wasted[$key] ?? 0) + $qty;
+                    }
+                    $order->wasted_portions = $wasted;
+                }
+            }
 
             $order->fill(array_filter([
                 'order_type' => $header['order_type'] ?? null,
@@ -208,7 +245,7 @@ class OrderService
 
             // stok bahan hanya disesuaikan bila isinya berubah (atau order lama yang belum pernah dipotong)
             if ($oldItems !== $this->signature($order) || ! $this->hasMovements($order)) {
-                $crossings = $this->syncStock($order, $this->needs($order), auth()->id());
+                $crossings = $this->syncStock($order, $this->needs($order), $actorId ?? auth()->id(), $mode, $reason);
             }
 
             return $order;
@@ -216,8 +253,10 @@ class OrderService
 
         $this->notifier->notify($crossings);
 
-        // item tambahan ke dapur (hanya pengaturan "saat order dibuat")
-        rescue(fn () => app(PrintService::class)->kitchenAdditions($updated, $before), report: true);
+        $actor = auth()->user() ?? ($actorId ? User::find($actorId) : null);
+        // item tambahan & pengurangan/pembatalan ke dapur (hanya pengaturan "saat order dibuat")
+        rescue(fn () => app(PrintService::class)->kitchenAdditions($updated, $before, $actor), report: true);
+        rescue(fn () => app(PrintService::class)->kitchenReductions($updated, $beforeItems, $mode, $reason, $actor), report: true);
 
         return $updated;
     }
@@ -275,23 +314,44 @@ class OrderService
         return $paid->load('items');
     }
 
-    /** Batalkan order yang belum dibayar. Order Paid tidak bisa dibatalkan di sini (butuh alur retur). */
-    public function void(Order $order): Order
+    /**
+     * Batalkan order yang belum dibayar. Order Paid tidak bisa dibatalkan di sini (butuh alur retur).
+     * mode: waste (bawaan aman, bahan dicatat waste & porsi tidak kembali) | restock (belum dimasak, kembali ke stok).
+     */
+    public function void(Order $order, string $mode = 'waste', ?string $reason = null, ?int $actorId = null): Order
     {
-        return DB::transaction(function () use ($order) {
+        $mode = $this->validateVoidMode($mode);
+        $reason = $this->normalizeReason($reason);
+
+        $voided = DB::transaction(function () use ($order, $mode, $reason, $actorId) {
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
             $this->assertOpen($order);
 
-            $this->syncStock($order, [], auth()->id()); // bahan kembali sebanyak yang tadi dipotong
+            $userId = $actorId ?? auth()->id();
+            $this->syncStock($order, [], $userId, $mode, $reason);
 
-            // porsi menu harian kembali tersedia
-            app(DailyStockService::class)->release($order->branch_id, $order->created_at->toDateString(), $order->items->map(fn ($i) => [
-                'type' => $i->item_type, 'id' => $i->item_id, 'qty' => $i->qty,
-            ])->all());
-            $order->update(['status' => OrderStatus::Void]);
+            if ($mode === 'restock') {
+                // belum dimasak: porsi menu harian kembali tersedia
+                app(DailyStockService::class)->release($order->branch_id, $order->created_at->toDateString(), $order->items->map(fn ($i) => [
+                    'type' => $i->item_type, 'id' => $i->item_id, 'qty' => $i->qty,
+                ])->all());
+            }
 
-            return $order;
+            $order->update([
+                'status' => OrderStatus::Void,
+                'void_mode' => $mode,
+                'void_reason' => $reason,
+                'voided_by' => $userId,
+                'voided_at' => now(),
+            ]);
+
+            return $order->load('items');
         });
+
+        $actor = auth()->user() ?? ($actorId ? User::find($actorId) : null);
+        rescue(fn () => app(PrintService::class)->kitchenCancellation($voided, $mode, $reason, $actor), report: true);
+
+        return $voided;
     }
 
     // ------------------------------------------------------------------
@@ -315,6 +375,28 @@ class OrderService
         ]);
 
         return $order->load('items');
+    }
+
+    private function validateVoidMode(string $mode): string
+    {
+        if (! in_array($mode, self::VOID_MODES, true)) {
+            throw new InvalidArgumentException('Mode pembatalan tidak dikenal (waste atau restock).');
+        }
+
+        return $mode;
+    }
+
+    private function normalizeReason(?string $reason): ?string
+    {
+        $trimmed = trim((string) ($reason ?? ''));
+        if ($trimmed === '') {
+            return null;
+        }
+        if (mb_strlen($trimmed) < 3) {
+            throw new InvalidArgumentException('Alasan pembatalan minimal 3 karakter.');
+        }
+
+        return mb_substr($trimmed, 0, 500);
     }
 
     private function assertOpen(Order $order): void
@@ -344,14 +426,19 @@ class OrderService
 
     /**
      * Samakan stok yang sudah dipotong untuk order ini dengan $target: kurang = keluar, lebih = kembali.
-     * Yang sudah dipotong dibaca dari riwayat pergerakan, sehingga tidak bisa terpotong dua kali.
-     * Wajib dipanggil di dalam transaksi dengan baris order terkunci (atau order yang baru dibuat).
+     * Bila $reductionMode = "waste", setiap pengembalian (return) langsung diikuti pencatatan waste
+     * berjenis reference_type = "order_waste" sehingga saldo $taken (reference_type = "order") tetap presisi.
      *
      * @param  array<int, string>  $target  ingredient_id => kebutuhan (satuan dasar)
      * @return array<int, array{ingredient: Ingredient, balance: string, branch_id: int}> bahan yang baru turun di bawah minimum
      */
-    private function syncStock(Order $order, array $target, ?int $userId): array
-    {
+    private function syncStock(
+        Order $order,
+        array $target,
+        ?int $userId,
+        string $reductionMode = 'waste',
+        ?string $reason = null,
+    ): array {
         $taken = [];
         foreach (StockMovement::where('reference_type', 'order')->where('reference_id', $order->id)->get(['ingredient_id', 'qty_base']) as $m) {
             $taken[$m->ingredient_id] = bcsub($taken[$m->ingredient_id] ?? '0', (string) $m->qty_base, 4);
@@ -368,19 +455,36 @@ class OrderService
             }
             $ingredient = Ingredient::with('baseUnit')->findOrFail($ingredientId);
             $out = bccomp($delta, '0', 4) > 0;
+            $qty = ltrim($delta, '-');
+            $note = $order->number.($reason && ! $out ? " · {$reason}" : '');
 
             $movement = $this->stock->record([
                 'ingredient_id' => $ingredientId,
                 'branch_id' => $order->branch_id,
                 'type' => $out ? MovementType::Out : MovementType::Return,
-                'qty' => ltrim($delta, '-'),
+                'qty' => $qty,
                 'unit_id' => $ingredient->base_unit_id,
                 'reference_type' => 'order',
                 'reference_id' => $order->id,
-                'notes' => $order->number,
+                'notes' => $note,
                 'created_by' => $userId,
                 'allow_negative' => true,
             ]);
+
+            if (! $out && $reductionMode === 'waste') {
+                $this->stock->record([
+                    'ingredient_id' => $ingredientId,
+                    'branch_id' => $order->branch_id,
+                    'type' => MovementType::Waste,
+                    'qty' => $qty,
+                    'unit_id' => $ingredient->base_unit_id,
+                    'reference_type' => 'order_waste',
+                    'reference_id' => $order->id,
+                    'notes' => $order->number.' · batal/kurangi (waste)'.($reason ? ": {$reason}" : ''),
+                    'created_by' => $userId,
+                    'allow_negative' => true,
+                ]);
+            }
 
             $min = (string) $ingredient->min_stock;
             $after = (string) $movement->balance_after;

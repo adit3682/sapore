@@ -222,6 +222,31 @@ class KitchenPrintTest extends TestCase
         $this->assertSame(2, PrintJob::where('order_id', $order->id)->count());
     }
 
+    public function test_on_order_trigger_prints_reduction_and_void_tickets(): void
+    {
+        $this->setting(['kitchen_trigger' => 'on_order']);
+        $this->printer('kitchen_all', '192.168.1.50');
+        $service = app(OrderService::class);
+
+        $order = $this->order([
+            ['type' => 'menu', 'id' => $this->food->id, 'qty' => 3],
+            ['type' => 'menu', 'id' => $this->drink->id, 'qty' => 2],
+        ]);
+        $service->replaceItems($order, [
+            ['type' => 'menu', 'id' => $this->food->id, 'qty' => 1],
+        ], [], 'waste', 'Sudah dimasak');
+
+        $reduction = PrintJob::where('order_id', $order->id)->latest('id')->first();
+        $this->assertStringContainsString('BATAL (WASTE)', $reduction->content);
+        $this->assertStringContainsString("2x {$this->food->name}", $reduction->content);
+        $this->assertStringContainsString("2x {$this->drink->name}", $reduction->content);
+
+        $service->void($order->fresh(), 'restock', 'Tamu batal');
+        $cancel = PrintJob::where('order_id', $order->id)->latest('id')->first();
+        $this->assertStringContainsString('BATAL ORDER', $cancel->content);
+        $this->assertStringContainsString("1x {$this->food->name}", $cancel->content);
+    }
+
     public function test_failed_job_is_recorded_and_can_be_retried(): void
     {
         $printer = $this->printer('kitchen_all', '192.168.1.50');

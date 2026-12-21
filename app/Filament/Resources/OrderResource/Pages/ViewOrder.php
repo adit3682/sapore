@@ -40,13 +40,26 @@ class ViewOrder extends ViewRecord
                 ->url(fn () => PosPage::getUrl(['order' => $this->record->id])),
 
             Actions\Action::make('void')->label('Batalkan Order')->icon('heroicon-o-x-circle')->color('danger')
-                ->requiresConfirmation()
+                ->modalHeading('Batalkan Order')
+                ->modalDescription('Pilih apakah makanan sudah dimasak atau belum agar stok & kuota porsi tetap akurat.')
+                ->modalSubmitActionLabel('Batalkan Order')
+                ->form([
+                    Forms\Components\Radio::make('mode')->label('Kondisi makanan')->required()->default('waste')
+                        ->options([
+                            'waste' => 'Sudah dimasak (catat sebagai waste, porsi tidak kembali)',
+                            'restock' => 'Belum dimasak (bahan & kuota porsi kembali ke stok)',
+                        ]),
+                    Forms\Components\Textarea::make('reason')->label('Alasan pembatalan')
+                        ->required()->minLength(3)->maxLength(500)->rows(2),
+                ])
                 ->visible(fn () => Access::can(auth()->user(), 'orders', 'void') && $this->record->status === OrderStatus::Open)
-                ->action(function () {
+                ->action(function (array $data) {
                     try {
-                        app(OrderService::class)->void($this->record);
+                        app(OrderService::class)->void($this->record, $data['mode'], $data['reason'], auth()->id());
                         $this->record->refresh();
-                        Notification::make()->success()->title('Order dibatalkan')->send();
+                        Notification::make()->success()->title('Order dibatalkan')
+                            ->body($data['mode'] === 'waste' ? 'Bahan dicatat sebagai waste.' : 'Bahan & kuota porsi dikembalikan.')
+                            ->send();
                     } catch (\Throwable $e) {
                         Notification::make()->danger()->title('Gagal')->body($e->getMessage())->send();
                     }

@@ -47,6 +47,9 @@ class OrderResource extends JsonResource
                     'qty' => (string) $ri->qty, 'line_total' => (string) $ri->line_total,
                 ])->values(),
             ])->values(),
+            'void_mode' => $this->void_mode,
+            'void_reason' => $this->void_reason,
+            'voided_at' => $this->voided_at?->toIso8601String(),
             'created_at' => $this->created_at?->toIso8601String(),
         ];
     }

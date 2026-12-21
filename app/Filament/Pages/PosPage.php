@@ -58,6 +58,20 @@ class PosPage extends Page
     /** Cabang transaksi. Akun cabang: terkunci ke cabangnya; akun pusat (Owner): memilih. */
     public ?int $branchId = null;
 
+    /** Snapshot item awal saat melanjutkan order Open: "menu:12" => ['name' => ..., 'qty' => ...] */
+    public array $originalItems = [];
+
+    public bool $showReasonModal = false;
+
+    /** save | pay | void */
+    public ?string $pendingAction = null;
+
+    public string $reductionMode = 'waste';
+
+    public string $reductionReason = '';
+
+    public ?string $reasonError = null;
+
     public static function canAccess(): bool
     {
         return app(OrderService::class)->canSell(auth()->user());
@@ -83,7 +97,10 @@ class PosPage extends Page
                 $this->diningTableId = $order->dining_table_id;
                 $this->orderType = $order->order_type;
                 foreach ($order->items as $i) {
-                    $this->cart["{$i->item_type}:{$i->item_id}"] = ['type' => $i->item_type, 'id' => $i->item_id, 'qty' => (int) $i->qty];
+                    $key = "{$i->item_type}:{$i->item_id}";
+                    $qty = ($this->cart[$key]['qty'] ?? 0) + (int) $i->qty;
+                    $this->cart[$key] = ['type' => $i->item_type, 'id' => $i->item_id, 'qty' => $qty];
+                    $this->originalItems[$key] = ['name' => $i->name, 'qty' => $qty];
                 }
             }
         }
@@ -268,32 +285,138 @@ class PosPage extends Page
 
     public function clearCart(): void
     {
-        $this->reset('cart', 'tableLabel', 'orderId', 'amountPaid', 'diningTableId');
+        $this->reset(
+            'cart', 'originalItems', 'tableLabel', 'orderId', 'amountPaid', 'diningTableId',
+            'showReasonModal', 'pendingAction', 'reasonError',
+        );
         $this->orderType = 'dine_in';
         $this->paymentMethod = 'cash';
+        $this->reductionMode = 'waste';
+        $this->reductionReason = '';
+    }
+
+    /** @return array<int, string> */
+    public function reducedItems(): array
+    {
+        if (! $this->orderId || empty($this->originalItems)) {
+            return [];
+        }
+        $reduced = [];
+        foreach ($this->originalItems as $key => $orig) {
+            $diff = (int) $orig['qty'] - (int) ($this->cart[$key]['qty'] ?? 0);
+            if ($diff > 0) {
+                $reduced[] = "{$diff}× {$orig['name']}";
+            }
+        }
+
+        return $reduced;
+    }
+
+    /** @return array<int, string> */
+    public function quickReasons(): array
+    {
+        return ['Salah input', 'Tamu batal', 'Ubah pesanan', 'Sudah dimasak'];
+    }
+
+    public function setQuickReason(string $preset): void
+    {
+        $this->reductionReason = $preset;
+        $this->reasonError = null;
+    }
+
+    public function requestVoid(): void
+    {
+        if (! $this->orderId) {
+            return;
+        }
+        $this->openReasonModal('void');
+    }
+
+    public function closeReasonModal(): void
+    {
+        $this->showReasonModal = false;
+        $this->pendingAction = null;
+        $this->reasonError = null;
+    }
+
+    public function confirmReasonModal(): void
+    {
+        $mode = in_array($this->reductionMode, ['waste', 'restock'], true) ? $this->reductionMode : 'waste';
+        $reason = trim($this->reductionReason);
+        if (mb_strlen($reason) < 3) {
+            $this->reasonError = 'Alasan wajib diisi minimal 3 karakter.';
+
+            return;
+        }
+
+        $action = $this->pendingAction;
+        $this->closeReasonModal();
+
+        match ($action) {
+            'pay' => $this->executePay($mode, $reason),
+            'save' => $this->executeSave($mode, $reason),
+            'void' => $this->executeVoid($mode, $reason),
+            default => null,
+        };
     }
 
     /** Simpan Order (tetap Open; stok bahan dan porsi langsung berkurang). */
     public function saveOrder(): void
     {
-        $this->run(function () {
-            $order = $this->persist();
-            Notification::make()->success()->title("Order {$order->number} disimpan")->send();
-            $this->clearCart();
-        });
+        if ($this->reducedItems()) {
+            $this->openReasonModal('save');
+
+            return;
+        }
+        $this->executeSave();
     }
 
     /** Bayar Sekarang: order disimpan (stok berkurang) lalu dibayar. */
     public function pay(): void
     {
-        $this->run(function () {
+        if ($this->paymentMethod === 'cash' && $this->cart
+            && bccomp(is_numeric($this->amountPaid) ? (string) $this->amountPaid : '0', $this->summary()['total'], 2) < 0) {
+            Notification::make()->danger()->title('Tidak bisa diproses')
+                ->body('Uang yang diterima kurang dari total pembayaran.')->send();
+
+            return;
+        }
+        if ($this->reducedItems()) {
+            $this->openReasonModal('pay');
+
+            return;
+        }
+        $this->executePay();
+    }
+
+    private function openReasonModal(string $action): void
+    {
+        $this->pendingAction = $action;
+        $this->reductionMode = 'waste';
+        $this->reductionReason = '';
+        $this->reasonError = null;
+        $this->showReasonModal = true;
+    }
+
+    private function executeSave(?string $mode = null, ?string $reason = null): void
+    {
+        $this->run(function () use ($mode, $reason) {
+            $order = $this->persist($mode, $reason);
+            Notification::make()->success()->title("Order {$order->number} disimpan")->send();
+            $this->clearCart();
+        });
+    }
+
+    private function executePay(?string $mode = null, ?string $reason = null): void
+    {
+        $this->run(function () use ($mode, $reason) {
             $service = app(OrderService::class);
             // cek uang SEBELUM order disimpan, supaya salah input tidak meninggalkan order (dan potongan stok) menggantung
             if ($this->paymentMethod === 'cash' && $this->cart
                 && bccomp(is_numeric($this->amountPaid) ? (string) $this->amountPaid : '0', $this->summary()['total'], 2) < 0) {
                 throw new \RuntimeException('Uang yang diterima kurang dari total pembayaran.');
             }
-            $order = $this->persist();
+            $order = $this->persist($mode, $reason);
             $order = $service->pay($order, $this->paymentMethod, $this->amountPaid, auth()->id());
 
             $change = (float) $order->change_amount;
@@ -308,7 +431,24 @@ class PosPage extends Page
         });
     }
 
-    private function persist(): Order
+    private function executeVoid(string $mode, string $reason): void
+    {
+        $this->run(function () use ($mode, $reason) {
+            $scope = Access::branchScope(auth()->user());
+            $order = Order::when($scope !== null, fn ($q) => $q->where('branch_id', $scope))->find($this->orderId);
+            if (! $order) {
+                throw new \RuntimeException('Order tidak ditemukan.');
+            }
+            $voided = app(OrderService::class)->void($order, $mode, $reason, auth()->id());
+
+            Notification::make()->success()->title("Order {$voided->number} dibatalkan")
+                ->body($mode === 'restock' ? 'Bahan & kuota porsi dikembalikan.' : 'Bahan dicatat sebagai waste.')
+                ->send();
+            $this->clearCart();
+        });
+    }
+
+    private function persist(?string $reductionMode = null, ?string $reductionReason = null): Order
     {
         $service = app(OrderService::class);
         $lines = array_values($this->cart);
@@ -319,19 +459,35 @@ class PosPage extends Page
             'branch_id' => $this->branchId,
         ];
         if ($this->tablesEnabled()) {
-            $header['dining_table_id'] = (int) $this->diningTableId ?: null; // kunci selalu ada: memilih, memindah, atau melepas meja
+            $header['dining_table_id'] = (int) $this->diningTableId ?: null; // kunci selalu ada: memilih, memindah, atau lepas meja
         }
 
         if ($this->orderId && ($existing = Order::when($scope !== null, fn ($q) => $q->where('branch_id', $scope))->find($this->orderId))) {
-            return $service->replaceItems($existing, $lines, $header);
+            $updated = $service->replaceItems($existing, $lines, $header, $reductionMode, $reductionReason, auth()->id());
+            $this->syncOriginalItems($updated);
+
+            return $updated;
         }
 
         $order = $service->create($header + ['uuid' => (string) Str::uuid()], $lines, auth()->user());
         $this->orderId = $order->id; // bila pembayaran gagal, percobaan berikutnya memakai order yang sama
+        $this->syncOriginalItems($order);
 
         return $order;
     }
 
+    private function syncOriginalItems(Order $order): void
+    {
+        $out = [];
+        foreach ($order->items()->get() as $i) {
+            $key = "{$i->item_type}:{$i->item_id}";
+            $out[$key] = [
+                'name' => $i->name,
+                'qty' => ($out[$key]['qty'] ?? 0) + (int) $i->qty,
+            ];
+        }
+        $this->originalItems = $out;
+    }
     private function run(\Closure $fn): void
     {
         try {

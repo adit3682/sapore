@@ -55,22 +55,14 @@ class PosPage extends Page
 
     public ?int $orderId = null;
 
+    /** Nama pemesan (wajib untuk Take Away). */
+    public string $customerName = '';
+
+    /** Order buatan orang lain yang hanya boleh dibayar (waiters <-> kasir): isi tidak bisa diubah. */
+    public bool $readOnly = false;
+
     /** Cabang transaksi. Akun cabang: terkunci ke cabangnya; akun pusat (Owner): memilih. */
     public ?int $branchId = null;
-
-    /** Snapshot item awal saat melanjutkan order Open: "menu:12" => ['name' => ..., 'qty' => ...] */
-    public array $originalItems = [];
-
-    public bool $showReasonModal = false;
-
-    /** save | pay | void */
-    public ?string $pendingAction = null;
-
-    public string $reductionMode = 'waste';
-
-    public string $reductionReason = '';
-
-    public ?string $reasonError = null;
 
     public static function canAccess(): bool
     {
@@ -96,14 +88,21 @@ class PosPage extends Page
                 $this->tableLabel = (string) $order->table_label;
                 $this->diningTableId = $order->dining_table_id;
                 $this->orderType = $order->order_type;
+                $this->customerName = (string) $order->customer_name;
+                $this->readOnly = ! app(OrderService::class)->canEdit($order->loadMissing('cashier'), auth()->user());
                 foreach ($order->items as $i) {
                     $key = "{$i->item_type}:{$i->item_id}";
-                    $qty = ($this->cart[$key]['qty'] ?? 0) + (int) $i->qty;
-                    $this->cart[$key] = ['type' => $i->item_type, 'id' => $i->item_id, 'qty' => $qty];
-                    $this->originalItems[$key] = ['name' => $i->name, 'qty' => $qty];
+                    $key = isset($this->cart[$key]) ? $key.'#'.Str::random(4) : $key;
+                    $this->cart[$key] = ['type' => $i->item_type, 'id' => $i->item_id, 'qty' => (int) $i->qty]
+                        + (filled($i->notes) ? ['notes' => $i->notes] : []);
                 }
             }
         }
+    }
+
+    public function canPay(): bool
+    {
+        return app(OrderService::class)->canPay(auth()->user());
     }
 
     /** Tujuan pembayaran (QRIS/rekening/kartu) untuk metode yang dipilih di cabang transaksi. Tunai: kosong. */
@@ -115,6 +114,15 @@ class PosPage extends Page
 
         return \App\Models\PaymentAccount::forBranch($this->branchId ? (int) $this->branchId : null)
             ->where('method', $this->paymentMethod)->get();
+    }
+
+    /** Pilihan cepat catatan item. Bisa diganti lewat pengaturan `item_note_presets` (dipisah koma). @return array<int, string> */
+    public function notePresets(): array
+    {
+        $raw = app(\App\Services\SettingsService::class)->get('item_note_presets');
+        $list = $raw ? array_filter(array_map('trim', explode(',', $raw))) : ['Panas', 'Dingin', 'Tanpa gula', 'Kurang manis', 'Pedas', 'Tidak pedas'];
+
+        return array_values($list);
     }
 
     public function tablesEnabled(): bool
@@ -243,7 +251,7 @@ class PosPage extends Page
             return true; // mengubah order tersimpan: porsinya sudah terpesan, server yang menghitung selisih
         }
         $left = $this->dailyLeft()["{$type}-{$id}"] ?? null;
-        if ($left === null || (($this->cart["{$type}:{$id}"]['qty'] ?? 0) + 1) <= $left) {
+        if ($left === null || ($this->qtyOf($type, $id) + 1) <= $left) {
             return true;
         }
         Notification::make()->warning()->title($left <= 0 ? 'Menu ini sudah habis hari ini' : "Sisa hanya {$left} porsi")->send();
@@ -251,25 +259,74 @@ class PosPage extends Page
         return false;
     }
 
+    /** Total porsi satu item di keranjang (bisa terbagi di beberapa baris dengan catatan berbeda). */
+    private function qtyOf(string $type, int $id): int
+    {
+        return (int) collect($this->cart)->filter(fn ($l) => $l['type'] === $type && (int) $l['id'] === $id)->sum('qty');
+    }
+
+    /** Pesanan yang hanya boleh dibayar tidak bisa diubah isinya. */
+    private function editable(): bool
+    {
+        if ($this->readOnly) {
+            Notification::make()->warning()->title('Pesanan ini hanya bisa dibayar')
+                ->body('Isinya dicatat oleh pihak lain dan tidak bisa diubah dari sini.')->send();
+
+            return false;
+        }
+
+        return true;
+    }
+
     public function add(string $type, int $id): void
     {
-        if (! $this->canAddMore($type, $id)) {
+        if (! $this->editable() || ! $this->canAddMore($type, $id)) {
+            return;
+        }
+        // baris tanpa catatan digabung; baris yang sudah diberi catatan dibiarkan, item yang sama dibuat baris baru
+        $plain = collect($this->cart)->search(fn ($l) => $l['type'] === $type && (int) $l['id'] === $id && blank($l['notes'] ?? null));
+        if ($plain !== false) {
+            $this->cart[$plain]['qty']++;
+
             return;
         }
         $key = "{$type}:{$id}";
-        $this->cart[$key] = ['type' => $type, 'id' => $id, 'qty' => ($this->cart[$key]['qty'] ?? 0) + 1];
+        $this->cart[isset($this->cart[$key]) ? $key.'#'.Str::random(4) : $key] = ['type' => $type, 'id' => $id, 'qty' => 1];
     }
 
     public function increment(string $key): void
     {
-        if (isset($this->cart[$key]) && ($this->orderId || $this->canAddMore($this->cart[$key]['type'], (int) $this->cart[$key]['id']))) {
+        if (isset($this->cart[$key]) && $this->editable()
+            && ($this->orderId || $this->canAddMore($this->cart[$key]['type'], (int) $this->cart[$key]['id']))) {
             $this->cart[$key]['qty']++;
         }
     }
 
+    /** Pisahkan satu porsi ke baris baru supaya bisa diberi catatan sendiri (mis. 1 panas, 1 dingin). */
+    public function splitLine(string $key): void
+    {
+        if (! $this->editable() || ! isset($this->cart[$key]) || $this->cart[$key]['qty'] < 2) {
+            return;
+        }
+        $this->cart[$key]['qty']--;
+        $line = $this->cart[$key];
+        $this->cart["{$line['type']}:{$line['id']}#".Str::random(4)] = ['type' => $line['type'], 'id' => $line['id'], 'qty' => 1];
+    }
+
+    /** Tambah/lepas pilihan cepat pada catatan baris. */
+    public function togglePreset(string $key, string $preset): void
+    {
+        if (! $this->editable() || ! isset($this->cart[$key])) {
+            return;
+        }
+        $parts = array_values(array_filter(array_map('trim', explode(',', (string) ($this->cart[$key]['notes'] ?? '')))));
+        $parts = in_array($preset, $parts, true) ? array_values(array_diff($parts, [$preset])) : [...$parts, $preset];
+        $this->cart[$key]['notes'] = implode(', ', $parts);
+    }
+
     public function decrement(string $key): void
     {
-        if (! isset($this->cart[$key])) {
+        if (! isset($this->cart[$key]) || ! $this->editable()) {
             return;
         }
         $this->cart[$key]['qty']--;
@@ -280,143 +337,46 @@ class PosPage extends Page
 
     public function remove(string $key): void
     {
+        if (! $this->editable()) {
+            return;
+        }
         unset($this->cart[$key]);
     }
 
     public function clearCart(): void
     {
-        $this->reset(
-            'cart', 'originalItems', 'tableLabel', 'orderId', 'amountPaid', 'diningTableId',
-            'showReasonModal', 'pendingAction', 'reasonError',
-        );
+        $this->reset('cart', 'tableLabel', 'orderId', 'amountPaid', 'diningTableId', 'customerName', 'readOnly');
         $this->orderType = 'dine_in';
         $this->paymentMethod = 'cash';
-        $this->reductionMode = 'waste';
-        $this->reductionReason = '';
-    }
-
-    /** @return array<int, string> */
-    public function reducedItems(): array
-    {
-        if (! $this->orderId || empty($this->originalItems)) {
-            return [];
-        }
-        $reduced = [];
-        foreach ($this->originalItems as $key => $orig) {
-            $diff = (int) $orig['qty'] - (int) ($this->cart[$key]['qty'] ?? 0);
-            if ($diff > 0) {
-                $reduced[] = "{$diff}× {$orig['name']}";
-            }
-        }
-
-        return $reduced;
-    }
-
-    /** @return array<int, string> */
-    public function quickReasons(): array
-    {
-        return ['Salah input', 'Tamu batal', 'Ubah pesanan', 'Sudah dimasak'];
-    }
-
-    public function setQuickReason(string $preset): void
-    {
-        $this->reductionReason = $preset;
-        $this->reasonError = null;
-    }
-
-    public function requestVoid(): void
-    {
-        if (! $this->orderId) {
-            return;
-        }
-        $this->openReasonModal('void');
-    }
-
-    public function closeReasonModal(): void
-    {
-        $this->showReasonModal = false;
-        $this->pendingAction = null;
-        $this->reasonError = null;
-    }
-
-    public function confirmReasonModal(): void
-    {
-        $mode = in_array($this->reductionMode, ['waste', 'restock'], true) ? $this->reductionMode : 'waste';
-        $reason = trim($this->reductionReason);
-        if (mb_strlen($reason) < 3) {
-            $this->reasonError = 'Alasan wajib diisi minimal 3 karakter.';
-
-            return;
-        }
-
-        $action = $this->pendingAction;
-        $this->closeReasonModal();
-
-        match ($action) {
-            'pay' => $this->executePay($mode, $reason),
-            'save' => $this->executeSave($mode, $reason),
-            'void' => $this->executeVoid($mode, $reason),
-            default => null,
-        };
     }
 
     /** Simpan Order (tetap Open; stok bahan dan porsi langsung berkurang). */
     public function saveOrder(): void
     {
-        if ($this->reducedItems()) {
-            $this->openReasonModal('save');
-
-            return;
-        }
-        $this->executeSave();
+        $this->run(function () {
+            if ($this->readOnly) {
+                throw new \RuntimeException('Pesanan ini hanya bisa dibayar.');
+            }
+            $order = $this->persist();
+            Notification::make()->success()->title($this->canPay() ? "Order {$order->number} disimpan" : "Pesanan {$order->number} dikirim ke dapur/bar")->send();
+            $this->clearCart();
+        });
     }
 
     /** Bayar Sekarang: order disimpan (stok berkurang) lalu dibayar. */
     public function pay(): void
     {
-        if ($this->paymentMethod === 'cash' && $this->cart
-            && bccomp(is_numeric($this->amountPaid) ? (string) $this->amountPaid : '0', $this->summary()['total'], 2) < 0) {
-            Notification::make()->danger()->title('Tidak bisa diproses')
-                ->body('Uang yang diterima kurang dari total pembayaran.')->send();
-
-            return;
-        }
-        if ($this->reducedItems()) {
-            $this->openReasonModal('pay');
-
-            return;
-        }
-        $this->executePay();
-    }
-
-    private function openReasonModal(string $action): void
-    {
-        $this->pendingAction = $action;
-        $this->reductionMode = 'waste';
-        $this->reductionReason = '';
-        $this->reasonError = null;
-        $this->showReasonModal = true;
-    }
-
-    private function executeSave(?string $mode = null, ?string $reason = null): void
-    {
-        $this->run(function () use ($mode, $reason) {
-            $order = $this->persist($mode, $reason);
-            Notification::make()->success()->title("Order {$order->number} disimpan")->send();
-            $this->clearCart();
-        });
-    }
-
-    private function executePay(?string $mode = null, ?string $reason = null): void
-    {
-        $this->run(function () use ($mode, $reason) {
+        $this->run(function () {
             $service = app(OrderService::class);
+            if (! $this->canPay()) {
+                throw new \RuntimeException('Akun ini tidak bisa menerima pembayaran. Pesanan sudah masuk ke dapur/bar, kasir yang membayar.');
+            }
             // cek uang SEBELUM order disimpan, supaya salah input tidak meninggalkan order (dan potongan stok) menggantung
             if ($this->paymentMethod === 'cash' && $this->cart
                 && bccomp(is_numeric($this->amountPaid) ? (string) $this->amountPaid : '0', $this->summary()['total'], 2) < 0) {
                 throw new \RuntimeException('Uang yang diterima kurang dari total pembayaran.');
             }
-            $order = $this->persist($mode, $reason);
+            $order = $this->persist();
             $order = $service->pay($order, $this->paymentMethod, $this->amountPaid, auth()->id());
 
             $change = (float) $order->change_amount;
@@ -431,24 +391,7 @@ class PosPage extends Page
         });
     }
 
-    private function executeVoid(string $mode, string $reason): void
-    {
-        $this->run(function () use ($mode, $reason) {
-            $scope = Access::branchScope(auth()->user());
-            $order = Order::when($scope !== null, fn ($q) => $q->where('branch_id', $scope))->find($this->orderId);
-            if (! $order) {
-                throw new \RuntimeException('Order tidak ditemukan.');
-            }
-            $voided = app(OrderService::class)->void($order, $mode, $reason, auth()->id());
-
-            Notification::make()->success()->title("Order {$voided->number} dibatalkan")
-                ->body($mode === 'restock' ? 'Bahan & kuota porsi dikembalikan.' : 'Bahan dicatat sebagai waste.')
-                ->send();
-            $this->clearCart();
-        });
-    }
-
-    private function persist(?string $reductionMode = null, ?string $reductionReason = null): Order
+    private function persist(): Order
     {
         $service = app(OrderService::class);
         $lines = array_values($this->cart);
@@ -456,38 +399,27 @@ class PosPage extends Page
         $header = [
             'order_type' => $this->orderType,
             'table_label' => $this->tableLabel !== '' ? $this->tableLabel : null,
+            'customer_name' => $this->customerName,
             'branch_id' => $this->branchId,
         ];
         if ($this->tablesEnabled()) {
-            $header['dining_table_id'] = (int) $this->diningTableId ?: null; // kunci selalu ada: memilih, memindah, atau lepas meja
+            $header['dining_table_id'] = (int) $this->diningTableId ?: null; // kunci selalu ada: memilih, memindah, atau melepas meja
         }
 
         if ($this->orderId && ($existing = Order::when($scope !== null, fn ($q) => $q->where('branch_id', $scope))->find($this->orderId))) {
-            $updated = $service->replaceItems($existing, $lines, $header, $reductionMode, $reductionReason, auth()->id());
-            $this->syncOriginalItems($updated);
-
-            return $updated;
+            // pesanan yang hanya boleh dibayar dilanjutkan ke pembayaran tanpa mengubah isinya
+            return $this->readOnly ? $existing : $service->replaceItems($existing, $lines, $header, auth()->user());
+        }
+        if ($this->orderType === 'take_away' && trim($this->customerName) === '') {
+            throw new \RuntimeException('Nama pemesan wajib diisi untuk Take Away.');
         }
 
         $order = $service->create($header + ['uuid' => (string) Str::uuid()], $lines, auth()->user());
         $this->orderId = $order->id; // bila pembayaran gagal, percobaan berikutnya memakai order yang sama
-        $this->syncOriginalItems($order);
 
         return $order;
     }
 
-    private function syncOriginalItems(Order $order): void
-    {
-        $out = [];
-        foreach ($order->items()->get() as $i) {
-            $key = "{$i->item_type}:{$i->item_id}";
-            $out[$key] = [
-                'name' => $i->name,
-                'qty' => ($out[$key]['qty'] ?? 0) + (int) $i->qty,
-            ];
-        }
-        $this->originalItems = $out;
-    }
     private function run(\Closure $fn): void
     {
         try {

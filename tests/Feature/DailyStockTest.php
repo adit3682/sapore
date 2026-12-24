@@ -92,7 +92,7 @@ class DailyStockTest extends TestCase
     {
         $row = $this->quota(11);
         $order = $this->order(10);
-        app(OrderService::class)->void($order, 'restock', 'Belum dimasak');
+        app(OrderService::class)->void($order, reason: 'Belum dimasak', mode: 'restock');
 
         $this->assertSame(0, $row->fresh()->sold);
     }
@@ -105,7 +105,7 @@ class DailyStockTest extends TestCase
 
         $service->replaceItems($order, $this->lines(8));
         $this->assertSame(8, $row->fresh()->sold);
-        $service->replaceItems($order, $this->lines(2), [], 'restock', 'Salah input');
+        $service->replaceItems($order, $this->lines(2), [], reductionMode: 'restock', reductionReason: 'Salah input');
         $this->assertSame(2, $row->fresh()->sold);
 
         try {

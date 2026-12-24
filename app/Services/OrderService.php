@@ -2,17 +2,18 @@
 
 namespace App\Services;
 
+use App\Models\Branch;
+use App\Support\Access;
 use App\Enums\MovementType;
 use App\Enums\OrderStatus;
 use App\Enums\Role;
-use App\Models\Branch;
 use App\Models\Ingredient;
+use App\Models\KitchenTicket;
 use App\Models\Menu;
 use App\Models\Order;
 use App\Models\Package;
 use App\Models\StockMovement;
 use App\Models\User;
-use App\Support\Access;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use RuntimeException;
@@ -21,9 +22,8 @@ use RuntimeException;
  * Penjualan (POS). Seluruh aturan ada di sini; halaman Kasir web dan API /api/v1 hanya memanggilnya.
  *
  * - Harga SELALU dibaca dari database (klien hanya mengirim jenis, id, jumlah).
- * - Stok bahan berkurang sejak order DISIMPAN (BOM Explosion + StockService).
- *   Ubah/kurangi/void mode "restock" mengembalikan bahan & porsi; mode "waste" mencatat return + waste
- *   (reference_type = "order_waste" agar tidak mengacaukan saldo $taken) dan tidak melepas kuota porsi.
+ * - Stok bahan berkurang sejak order DISIMPAN (BOM Explosion + StockService). Ubah order = selisihnya saja,
+ *   batal (void) = bahan kembali. Bayar tidak memotong lagi.
  * - Kasir tidak boleh terhenti karena stok sistem kosong, jadi pemotongan memakai allow_negative.
  *   Selisihnya terlihat di Stok Bahan dan dikoreksi lewat Stock Opname.
  * - create() dan pay() idempoten (uuid order): pengiriman ulang dari APK yang koneksinya putus-nyambung aman.
@@ -47,7 +47,80 @@ class OrderService
         }
         $role = $user->role instanceof Role ? $user->role : Role::tryFrom((string) $user->role);
 
-        return in_array($role, [Role::Cashier, Role::Manager, Role::Owner], true);
+        return in_array($role, [Role::Cashier, Role::Waiter, Role::Manager, Role::Owner], true);
+    }
+
+    /** Menerima pembayaran: Waiters mencatat pesanan saja. */
+    public function canPay(?User $user): bool
+    {
+        return $user !== null && in_array(Access::roleOf($user), [Role::Cashier, Role::Manager, Role::Owner], true);
+    }
+
+    /**
+     * Mengubah item order: Owner/Manager bebas. Waiters hanya pesanan buatannya sendiri, dan kasir tidak mengubah
+     * pesanan yang dicatat waiters (kasir tetap bisa membayarnya).
+     */
+    public function canEdit(Order $order, ?User $actor): bool
+    {
+        if (! $actor) {
+            return true;
+        }
+        $role = Access::roleOf($actor);
+        if (in_array($role, [Role::Owner, Role::Manager], true)) {
+            return true;
+        }
+        if ($role === Role::Waiter) {
+            return (int) $order->cashier_id === (int) $actor->id;
+        }
+        if ($role === Role::Cashier) {
+            return Access::roleOf($order->cashier) !== Role::Waiter;
+        }
+
+        return false;
+    }
+
+    private function assertCanEdit(Order $order, ?User $actor): void
+    {
+        if (! $this->canEdit($order, $actor)) {
+            throw new RuntimeException(Access::roleOf($actor) === Role::Waiter
+                ? 'Pesanan ini bukan buatan Anda, jadi tidak bisa diubah.'
+                : 'Pesanan ini dicatat waiters, jadi tidak bisa diubah kasir. Kasir hanya membayarnya.');
+        }
+    }
+
+    private function cleanNote(mixed $value): ?string
+    {
+        $text = mb_substr(trim((string) preg_replace('/\s+/u', ' ', (string) $value)), 0, 120);
+
+        return $text === '' ? null : $text;
+    }
+
+    private function cleanName(mixed $value): ?string
+    {
+        $text = mb_substr(trim((string) preg_replace('/\s+/u', ' ', (string) $value)), 0, 80);
+
+        return $text === '' ? null : $text;
+    }
+
+    /** Menu yang dibatalkan setelah dikerjakan: bahannya terbuang, dicatat sebagai waste (bukan kembali ke stok). */
+    private function recordWaste(Order $order, array $menuLines, ?int $userId, ?string $reason = null): void
+    {
+        if (! $menuLines) {
+            return;
+        }
+        foreach ($this->bom->explodeItems($menuLines) as $ingredientId => $qty) {
+            if (bccomp((string) $qty, '0', 4) <= 0) {
+                continue;
+            }
+            $ingredient = Ingredient::findOrFail($ingredientId);
+            $this->stock->record([
+                'ingredient_id' => $ingredientId, 'branch_id' => $order->branch_id, 'type' => MovementType::Waste,
+                'qty' => $qty, 'unit_id' => $ingredient->base_unit_id,
+                'reference_type' => 'order_waste', 'reference_id' => $order->id,
+                'notes' => "Dibatalkan/dikurangi setelah diproses: {$order->number}".(filled($reason) ? " ({$reason})" : ''),
+                'created_by' => $userId, 'allow_negative' => true,
+            ]);
+        }
     }
 
     /**
@@ -91,6 +164,7 @@ class OrderService
             $out[] = [
                 'type' => $type, 'id' => (int) $line['id'], 'name' => $item->name,
                 'unit_price' => $price, 'unit_cost' => $cost, 'qty' => $qty, 'line_total' => $lineTotal,
+                'notes' => $this->cleanNote($line['notes'] ?? null),
             ];
             $subtotal = bcadd($subtotal, $lineTotal, 2);
         }
@@ -149,6 +223,7 @@ class OrderService
                 'cashier_id' => $cashier->id,
                 'order_type' => $header['order_type'] ?? 'dine_in',
                 'table_label' => $header['table_label'] ?? null,
+                'customer_name' => $this->cleanName($header['customer_name'] ?? null),
                 'dining_table_id' => $header['dining_table_id'] ?? null,
                 'notes' => $header['notes'] ?? null,
                 'status' => OrderStatus::Open,
@@ -159,6 +234,7 @@ class OrderService
             // porsi menu harian dipesan saat order dibuat; gagal (habis) = seluruh pembuatan order dibatalkan
             app(DailyStockService::class)->reserve($branchId, $order->created_at->toDateString(), $calc['lines'], $order->id);
             $crossings = $this->syncStock($order, $this->needs($order), $cashier->id);
+            app(StationTicketService::class)->sync($order); // tiket Dapur / Bar
 
             return $order;
         });
@@ -176,24 +252,31 @@ class OrderService
         Order $order,
         array $lines,
         array $header = [],
+        ?User $actor = null,
         ?string $reductionMode = null,
         ?string $reductionReason = null,
-        ?int $actorId = null,
     ): Order {
         if (! $lines) {
             throw new InvalidArgumentException('Order harus berisi minimal satu item.');
         }
-        $mode = $this->validateVoidMode($reductionMode ?? 'waste');
+        if ($reductionMode !== null) {
+            $this->validateVoidMode($reductionMode);
+        }
         $reason = $this->normalizeReason($reductionReason);
         $calc = $this->calculate($lines, $order->branch_id);
 
         $before = [];
         $beforeItems = [];
         $crossings = [];
+        $wastedMenus = [];
 
-        $updated = DB::transaction(function () use ($order, $calc, $header, $mode, $reason, $actorId, &$before, &$beforeItems, &$crossings) {
-            $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+        $actor ??= auth()->user();
+        $actorId = $actor?->id ?? auth()->id();
+
+        $updated = DB::transaction(function () use ($order, $calc, $header, $actor, $actorId, $reductionMode, $reason, &$before, &$beforeItems, &$crossings, &$wastedMenus) {
+            $order = Order::with('cashier')->whereKey($order->id)->lockForUpdate()->firstOrFail();
             $this->assertOpen($order);
+            $this->assertCanEdit($order, $actor);
 
             $oldRows = $order->items()->get();
             $oldLines = $oldRows->map(fn ($i) => [
@@ -211,27 +294,13 @@ class OrderService
             }
             $oldItems = $this->signature($order->setRelation('items', $oldRows));
 
-            $daily = app(DailyStockService::class);
-            $date = $order->created_at->toDateString();
-            if ($mode === 'restock') {
-                $daily->release($order->branch_id, $date, $oldLines);
-                $daily->reserve($order->branch_id, $date, $calc['lines'], $order->id);
-            } else {
-                $wastedDelta = $daily->reserveDelta($order->branch_id, $date, $oldLines, $calc['lines'], $order->id);
-                if ($wastedDelta) {
-                    $wasted = (array) ($order->wasted_portions ?? []);
-                    foreach ($wastedDelta as $menuId => $qty) {
-                        $key = (string) $menuId;
-                        $wasted[$key] = (int) ($wasted[$key] ?? 0) + $qty;
-                    }
-                    $order->wasted_portions = $wasted;
-                }
-            }
-
             $order->fill(array_filter([
                 'order_type' => $header['order_type'] ?? null,
                 'table_label' => $header['table_label'] ?? null,
             ], fn ($v) => $v !== null));
+            if (array_key_exists('customer_name', $header)) {
+                $order->customer_name = $this->cleanName($header['customer_name']);
+            }
             if (array_key_exists('dining_table_id', $header)) {
                 // pemilihan meja dikirim (mungkin kosong): pindah meja / lepas meja; nama meja jadi table_label
                 $resolved = app(TableService::class)->resolve($header + ['order_type' => $order->order_type], $order->branch_id, $order->id);
@@ -243,9 +312,46 @@ class OrderService
             $order->save();
             $order = $this->fill($order, $calc);
 
-            // stok bahan hanya disesuaikan bila isinya berubah (atau order lama yang belum pernah dipotong)
-            if ($oldItems !== $this->signature($order) || ! $this->hasMovements($order)) {
-                $crossings = $this->syncStock($order, $this->needs($order), $actorId ?? auth()->id(), $mode, $reason);
+            // tiket Dapur/Bar mengikuti; yang sudah dikerjakan lalu dibatalkan = waste, yang belum = bahan kembali
+            $wastedMenus = app(StationTicketService::class)->sync($order);
+            $daily = app(DailyStockService::class);
+            $date = $order->created_at->toDateString();
+
+            if ($reductionMode === 'waste') {
+                $wastedDelta = $daily->reserveDelta($order->branch_id, $date, $oldLines, $calc['lines'], $order->id);
+                $this->appendWastedPortions($order, $wastedDelta);
+                if ($oldItems !== $this->signature($order) || ! $this->hasMovements($order)) {
+                    $crossings = $this->syncStock($order, $this->needs($order), $actorId, 'waste', $reason);
+                }
+            } elseif ($reductionMode === 'restock') {
+                $daily->release($order->branch_id, $date, $oldLines);
+                $daily->reserve($order->branch_id, $date, $calc['lines'], $order->id);
+                if ($oldItems !== $this->signature($order) || ! $this->hasMovements($order)) {
+                    $crossings = $this->syncStock($order, $this->needs($order), $actorId, 'restock', $reason);
+                }
+            } else {
+                // otomatis mengikuti status tiket Dapur/Bar
+                $wastedDemand = $wastedMenus ? $daily->demand($wastedMenus) : [];
+                if ($wastedDemand) {
+                    $this->appendWastedPortions($order, $wastedDemand);
+                }
+                $oldDemand = $daily->demand($oldLines);
+                $releaseLines = [];
+                foreach ($oldDemand as $menuId => $oldQty) {
+                    $rel = $oldQty - ($wastedDemand[$menuId] ?? 0);
+                    if ($rel > 0) {
+                        $releaseLines[] = ['type' => 'menu', 'id' => (int) $menuId, 'qty' => $rel];
+                    }
+                }
+                if ($releaseLines) {
+                    $daily->release($order->branch_id, $date, $releaseLines);
+                }
+                $daily->reserve($order->branch_id, $date, $calc['lines'], $order->id);
+
+                if ($oldItems !== $this->signature($order) || ! $this->hasMovements($order)) {
+                    $crossings = $this->syncStock($order, $this->needs($order), $actorId, 'restock', $reason);
+                }
+                $this->recordWaste($order, $wastedMenus, $actorId, $reason);
             }
 
             return $order;
@@ -253,10 +359,10 @@ class OrderService
 
         $this->notifier->notify($crossings);
 
-        $actor = auth()->user() ?? ($actorId ? User::find($actorId) : null);
+        $printMode = $reductionMode ?? ($wastedMenus ? 'waste' : 'restock');
         // item tambahan & pengurangan/pembatalan ke dapur (hanya pengaturan "saat order dibuat")
         rescue(fn () => app(PrintService::class)->kitchenAdditions($updated, $before, $actor), report: true);
-        rescue(fn () => app(PrintService::class)->kitchenReductions($updated, $beforeItems, $mode, $reason, $actor), report: true);
+        rescue(fn () => app(PrintService::class)->kitchenReductions($updated, $beforeItems, $printMode, $reason, $actor), report: true);
 
         return $updated;
     }
@@ -270,6 +376,11 @@ class OrderService
     {
         if (! in_array($method, ['cash', 'qris', 'card', 'transfer'], true)) {
             throw new InvalidArgumentException('Metode pembayaran tidak dikenal.');
+        }
+
+        $payer = $userId ? User::find($userId) : null;
+        if ($payer && ! $this->canPay($payer)) {
+            throw new RuntimeException('Akun ini tidak boleh menerima pembayaran.');
         }
 
         $crossings = [];
@@ -304,6 +415,7 @@ class OrderService
                 'amount_paid' => $given,
                 'change_amount' => $change,
                 'paid_at' => now(),
+                'paid_by' => $userId,
             ]);
 
             return $order;
@@ -314,42 +426,83 @@ class OrderService
         return $paid->load('items');
     }
 
-    /**
-     * Batalkan order yang belum dibayar. Order Paid tidak bisa dibatalkan di sini (butuh alur retur).
-     * mode: waste (bawaan aman, bahan dicatat waste & porsi tidak kembali) | restock (belum dimasak, kembali ke stok).
-     */
-    public function void(Order $order, string $mode = 'waste', ?string $reason = null, ?int $actorId = null): Order
+    /** Batalkan order yang belum dibayar. Order Paid tidak bisa dibatalkan di sini (butuh alur retur). */
+    public function void(Order $order, ?string $reason = null, ?User $actor = null, ?string $mode = null): Order
     {
-        $mode = $this->validateVoidMode($mode);
+        if ($mode !== null) {
+            $this->validateVoidMode($mode);
+        }
         $reason = $this->normalizeReason($reason);
+        $actor ??= auth()->user();
+        $actorId = $actor?->id ?? auth()->id();
+        $voidMode = 'restock';
 
-        $voided = DB::transaction(function () use ($order, $mode, $reason, $actorId) {
+        $voided = DB::transaction(function () use ($order, $reason, $actor, $actorId, $mode, &$voidMode) {
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            $order->loadMissing('items');
             $this->assertOpen($order);
+            if ($actor && ! Access::can($actor, 'orders', 'void')) {
+                throw new RuntimeException('Akun ini tidak boleh membatalkan order.');
+            }
+            $hasProcessed = $order->tickets()->whereIn('status', KitchenTicket::PROCESSED)->exists();
+            if ($mode === null && $hasProcessed && blank($reason)) {
+                throw new RuntimeException('Order ini sudah diproses dapur/bar. Isi alasan pembatalan.');
+            }
 
-            $userId = $actorId ?? auth()->id();
-            $this->syncStock($order, [], $userId, $mode, $reason);
+            $daily = app(DailyStockService::class);
+            $date = $order->created_at->toDateString();
+            $oldLines = $order->items->map(fn ($i) => [
+                'type' => $i->item_type, 'id' => $i->item_id, 'qty' => $i->qty,
+            ])->all();
 
-            if ($mode === 'restock') {
-                // belum dimasak: porsi menu harian kembali tersedia
-                app(DailyStockService::class)->release($order->branch_id, $order->created_at->toDateString(), $order->items->map(fn ($i) => [
-                    'type' => $i->item_type, 'id' => $i->item_id, 'qty' => $i->qty,
-                ])->all());
+            $wastedMenus = app(StationTicketService::class)->sync($order, cancelAll: true);
+
+            if ($mode === 'waste') {
+                $voidMode = 'waste';
+                $this->syncStock($order, [], $actorId, 'waste', $reason);
+            } elseif ($mode === 'restock') {
+                $voidMode = 'restock';
+                $this->syncStock($order, [], $actorId, 'restock', $reason);
+                $daily->release($order->branch_id, $date, $oldLines);
+            } else {
+                $oldDemand = $daily->demand($oldLines);
+                $wastedDemand = $wastedMenus ? $daily->demand($wastedMenus) : [];
+                if (! $wastedDemand) {
+                    $voidMode = 'restock';
+                    $daily->release($order->branch_id, $date, $oldLines);
+                } else {
+                    $allCovered = true;
+                    $releaseLines = [];
+                    foreach ($oldDemand as $menuId => $oldQty) {
+                        $wQty = $wastedDemand[$menuId] ?? 0;
+                        if ($wQty < $oldQty) {
+                            $allCovered = false;
+                            $releaseLines[] = ['type' => 'menu', 'id' => (int) $menuId, 'qty' => $oldQty - $wQty];
+                        }
+                    }
+                    $voidMode = $allCovered ? 'waste' : 'partial';
+                    if ($voidMode === 'partial') {
+                        $this->appendWastedPortions($order, $wastedDemand);
+                        $daily->release($order->branch_id, $date, $releaseLines);
+                    }
+                }
+                $this->syncStock($order, [], $actorId, 'restock', $reason);
+                $this->recordWaste($order, $wastedMenus, $actorId, $reason);
             }
 
             $order->update([
                 'status' => OrderStatus::Void,
-                'void_mode' => $mode,
+                'void_mode' => $voidMode,
                 'void_reason' => $reason,
-                'voided_by' => $userId,
+                'voided_by' => $actorId,
                 'voided_at' => now(),
+                'notes' => filled($reason) ? trim(($order->notes ? $order->notes.' | ' : '').'Dibatalkan: '.$reason) : $order->notes,
             ]);
 
             return $order->load('items');
         });
 
-        $actor = auth()->user() ?? ($actorId ? User::find($actorId) : null);
-        rescue(fn () => app(PrintService::class)->kitchenCancellation($voided, $mode, $reason, $actor), report: true);
+        rescue(fn () => app(PrintService::class)->kitchenCancellation($voided, $voidMode === 'restock' ? 'restock' : 'waste', $reason, $actor), report: true);
 
         return $voided;
     }
@@ -363,6 +516,7 @@ class OrderService
         foreach ($calc['lines'] as $l) {
             $order->items()->create([
                 'item_type' => $l['type'], 'item_id' => $l['id'], 'name' => $l['name'],
+                'notes' => $l['notes'] ?? null,
                 'unit_price' => $l['unit_price'], 'unit_cost' => $l['unit_cost'],
                 'qty' => $l['qty'], 'line_total' => $l['line_total'],
             ]);
@@ -399,6 +553,23 @@ class OrderService
         return mb_substr($trimmed, 0, 500);
     }
 
+    /** @param array<int, int> $delta */
+    private function appendWastedPortions(Order $order, array $delta): void
+    {
+        if (! $delta) {
+            return;
+        }
+        $wasted = (array) ($order->wasted_portions ?? []);
+        foreach ($delta as $menuId => $qty) {
+            if ($qty > 0) {
+                $key = (string) $menuId;
+                $wasted[$key] = (int) ($wasted[$key] ?? 0) + (int) $qty;
+            }
+        }
+        $order->wasted_portions = $wasted;
+        $order->save();
+    }
+
     private function assertOpen(Order $order): void
     {
         if ($order->status !== OrderStatus::Open) {
@@ -426,8 +597,8 @@ class OrderService
 
     /**
      * Samakan stok yang sudah dipotong untuk order ini dengan $target: kurang = keluar, lebih = kembali.
-     * Bila $reductionMode = "waste", setiap pengembalian (return) langsung diikuti pencatatan waste
-     * berjenis reference_type = "order_waste" sehingga saldo $taken (reference_type = "order") tetap presisi.
+     * Yang sudah dipotong dibaca dari riwayat pergerakan, sehingga tidak bisa terpotong dua kali.
+     * Wajib dipanggil di dalam transaksi dengan baris order terkunci (atau order yang baru dibuat).
      *
      * @param  array<int, string>  $target  ingredient_id => kebutuhan (satuan dasar)
      * @return array<int, array{ingredient: Ingredient, balance: string, branch_id: int}> bahan yang baru turun di bawah minimum
@@ -455,6 +626,7 @@ class OrderService
             }
             $ingredient = Ingredient::with('baseUnit')->findOrFail($ingredientId);
             $out = bccomp($delta, '0', 4) > 0;
+
             $qty = ltrim($delta, '-');
             $note = $order->number.($reason && ! $out ? " · {$reason}" : '');
 

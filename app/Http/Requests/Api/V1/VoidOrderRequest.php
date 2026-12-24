@@ -2,9 +2,15 @@
 
 namespace App\Http\Requests\Api\V1;
 
+use App\Support\Access;
+
 /** Pembatalan order Open. mode & reason dibuat opsional (bawaan aman: waste) demi kompatibilitas APK lama. */
 class VoidOrderRequest extends OrderActionRequest
 {
+    public function authorize(): bool
+    {
+        return Access::can($this->user(), 'orders', 'void');
+    }
     public function rules(): array
     {
         return [

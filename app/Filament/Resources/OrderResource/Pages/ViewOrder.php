@@ -41,26 +41,20 @@ class ViewOrder extends ViewRecord
                 ->url(fn () => PosPage::getUrl(['order' => $this->record->id])),
 
             Actions\Action::make('void')->label('Batalkan Order')->icon('heroicon-o-x-circle')->color('danger')
-                ->modalHeading('Batalkan Order')
-                ->modalDescription('Pilih apakah makanan sudah dimasak atau belum agar stok & kuota porsi tetap akurat.')
-                ->modalSubmitActionLabel('Batalkan Order')
-                ->form([
-                    Forms\Components\Radio::make('mode')->label('Kondisi makanan')->required()->default('waste')
-                        ->options([
-                            'waste' => 'Sudah dimasak (catat sebagai waste, porsi tidak kembali)',
-                            'restock' => 'Belum dimasak (bahan & kuota porsi kembali ke stok)',
-                        ]),
-                    Forms\Components\Textarea::make('reason')->label('Alasan pembatalan')
-                        ->required()->minLength(3)->maxLength(500)->rows(2),
+                ->requiresConfirmation()
+                ->modalDescription(fn () => $this->record->tickets()->whereIn('status', \App\Models\KitchenTicket::PROCESSED)->exists()
+                    ? 'Pesanan ini sudah mulai dikerjakan dapur/bar. Bahannya tidak kembali ke stok, melainkan dicatat sebagai waste.'
+                    : 'Bahan akan dikembalikan ke stok.')
+                ->form(fn () => [
+                    Forms\Components\Textarea::make('reason')->label('Alasan pembatalan')->rows(2)->maxLength(300)
+                        ->required(fn () => $this->record->tickets()->whereIn('status', \App\Models\KitchenTicket::PROCESSED)->exists()),
                 ])
                 ->visible(fn () => Access::can(auth()->user(), 'orders', 'void') && $this->record->status === OrderStatus::Open)
                 ->action(function (array $data) {
                     try {
-                        app(OrderService::class)->void($this->record, $data['mode'], $data['reason'], auth()->id());
+                        app(OrderService::class)->void($this->record, $data['reason'] ?? null, auth()->user());
                         $this->record->refresh();
-                        Notification::make()->success()->title('Order dibatalkan')
-                            ->body($data['mode'] === 'waste' ? 'Bahan dicatat sebagai waste.' : 'Bahan & kuota porsi dikembalikan.')
-                            ->send();
+                        Notification::make()->success()->title('Order dibatalkan')->send();
                     } catch (\Throwable $e) {
                         Notification::make()->danger()->title('Gagal')->body($e->getMessage())->send();
                     }

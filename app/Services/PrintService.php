@@ -49,7 +49,7 @@ class PrintService
         }
 
         $order->loadMissing(['items', 'branch', 'cashier']);
-        $lines = $order->items->map(fn ($i) => ['type' => $i->item_type, 'id' => $i->item_id, 'name' => $i->name, 'qty' => $i->qty])->all();
+        $lines = $order->items->map(fn ($i) => ['type' => $i->item_type, 'id' => $i->item_id, 'name' => $i->name, 'qty' => $i->qty, 'notes' => $i->notes])->all();
 
         return $this->enqueueKitchen($order, $lines, $previous ? 'CETAK ULANG' : null, $by);
     }
@@ -71,7 +71,7 @@ class PrintService
         foreach ($order->items as $i) {
             $diff = (float) $i->qty - ($before["{$i->item_type}:{$i->item_id}"] ?? 0.0);
             if ($diff > 0.0001) {
-                $added[] = ['type' => $i->item_type, 'id' => $i->item_id, 'name' => $i->name, 'qty' => $diff];
+                $added[] = ['type' => $i->item_type, 'id' => $i->item_id, 'name' => $i->name, 'qty' => $diff, 'notes' => $i->notes];
             }
         }
 
@@ -123,7 +123,7 @@ class PrintService
             return collect();
         }
         $order->loadMissing(['items', 'branch', 'cashier']);
-        $lines = $order->items->map(fn ($i) => ['type' => $i->item_type, 'id' => $i->item_id, 'name' => $i->name, 'qty' => $i->qty])->all();
+        $lines = $order->items->map(fn ($i) => ['type' => $i->item_type, 'id' => $i->item_id, 'name' => $i->name, 'qty' => $i->qty, 'notes' => $i->notes])->all();
         if (! $lines) {
             return collect();
         }

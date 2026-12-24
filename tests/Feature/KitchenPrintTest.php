@@ -234,14 +234,14 @@ class KitchenPrintTest extends TestCase
         ]);
         $service->replaceItems($order, [
             ['type' => 'menu', 'id' => $this->food->id, 'qty' => 1],
-        ], [], 'waste', 'Sudah dimasak');
+        ], [], reductionMode: 'waste', reductionReason: 'Sudah dimasak');
 
         $reduction = PrintJob::where('order_id', $order->id)->latest('id')->first();
         $this->assertStringContainsString('BATAL (WASTE)', $reduction->content);
         $this->assertStringContainsString("2x {$this->food->name}", $reduction->content);
         $this->assertStringContainsString("2x {$this->drink->name}", $reduction->content);
 
-        $service->void($order->fresh(), 'restock', 'Tamu batal');
+        $service->void($order->fresh(), reason: 'Tamu batal', mode: 'restock');
         $cancel = PrintJob::where('order_id', $order->id)->latest('id')->first();
         $this->assertStringContainsString('BATAL ORDER', $cancel->content);
         $this->assertStringContainsString("1x {$this->food->name}", $cancel->content);

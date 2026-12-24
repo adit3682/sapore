@@ -22,7 +22,7 @@ use InvalidArgumentException;
  */
 class UserAdminService
 {
-    public const STAFF_ROLES = ['chef', 'inventory', 'cashier'];
+    public const STAFF_ROLES = ['chef', 'inventory', 'cashier', 'waiter', 'kitchen', 'bar'];
 
     public function roleValue(User $user): string
     {

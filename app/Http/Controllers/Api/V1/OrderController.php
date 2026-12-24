@@ -29,6 +29,7 @@ class OrderController extends Controller
     {
         $orders = Order::with(['items', 'returns.items'])
             ->when(Access::branchScope($request->user()) !== null, fn ($q) => $q->where('branch_id', Access::branchScope($request->user())))
+            ->when(Access::roleOf($request->user()) === \App\Enums\Role::Waiter, fn ($q) => $q->where('cashier_id', $request->user()->id))
             ->when($request->query('status'), fn ($q, $s) => $q->where('status', $s))
             ->when($request->query('date'), fn ($q, $d) => $q->whereDate('created_at', $d))
             ->latest('id')->limit(100)->get();
@@ -56,6 +57,9 @@ class OrderController extends Controller
         $created = $order->wasRecentlyCreated;
 
         if ($pay = $request->validated('pay')) {
+            if (! $this->orders->canPay($request->user())) {
+                return $this->fail(new \RuntimeException('Akun ini tidak boleh menerima pembayaran.'), $order);
+            }
             try {
                 $order = $this->orders->pay($order, $pay['method'], $pay['amount_paid'] ?? null, $request->user()->id);
             } catch (\Throwable $e) {
@@ -78,9 +82,9 @@ class OrderController extends Controller
                 $order,
                 $request->validated('items'),
                 $request->orderHeader(),
+                $request->user(),
                 $request->validated('mode'),
                 $request->validated('reason'),
-                $request->user()->id,
             );
         } catch (\Throwable $e) {
             return $this->fail($e, $order);
@@ -109,9 +113,9 @@ class OrderController extends Controller
         try {
             $order = $this->orders->void(
                 $order,
-                $request->validated('mode') ?? 'waste',
                 $request->validated('reason'),
-                $request->user()->id,
+                $request->user(),
+                $request->validated('mode') ?? 'waste',
             );
         } catch (\Throwable $e) {
             return $this->fail($e, $order);
@@ -164,6 +168,9 @@ class OrderController extends Controller
      */
     public function printKitchen(OrderActionRequest $request, string $uuid, \App\Services\PrintService $print): JsonResponse
     {
+        if (! $this->orders->canPay($request->user())) {
+            return response()->json(['message' => 'Akun ini tidak boleh mencetak ke dapur.'], 403);
+        }
         $order = $this->find($request, $uuid);
         $jobs = $print->kitchen($order, $request->query('trigger') === 'receipt' ? 'receipt' : 'manual', $request->user());
 
@@ -176,6 +183,7 @@ class OrderController extends Controller
     private function find(Request $request, string $uuid): Order
     {
         return Order::with(['items', 'returns.items'])->where('uuid', $uuid)
+            ->when(Access::roleOf($request->user()) === \App\Enums\Role::Waiter, fn ($q) => $q->where('cashier_id', $request->user()->id))
             ->when(Access::branchScope($request->user()) !== null, fn ($q) => $q->where('branch_id', Access::branchScope($request->user())))->firstOrFail();
     }
 

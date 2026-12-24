@@ -42,6 +42,7 @@
                                     <div style="font-size:12px;opacity:.7">{{ $t->capacity }} kursi</div>
                                     @if ($state === 'open')
                                         <div style="font-size:12px;margin-top:6px;color:{{ $fg }};font-weight:600">Menunggu bayar · {{ $o->number }}</div>
+                                        @if ($o->customer_name)<div style="font-size:12px;font-weight:600">{{ $o->customer_name }}</div>@endif
                                         <div style="font-size:12px;opacity:.8">Rp {{ number_format((float) $o->total, 0, ',', '.') }} · {{ $o->created_at->diffForHumans(null, true, true) }}</div>
                                     @elseif ($state === 'seated')
                                         <div style="font-size:12px;margin-top:6px;color:{{ $fg }};font-weight:600">Terisi · sudah bayar</div>

@@ -2,17 +2,20 @@
 
 namespace App\Filament\Resources;
 
-use App\Filament\Support\ChecksAccess;
+use App\Exceptions\ConversionException;
 use App\Filament\Resources\UnitConversionResource\Pages;
+use App\Filament\Support\ChecksAccess;
 use App\Models\UnitConversion;
-use App\Services\UnitConverter;
+use App\Services\RecipeCostService;
 use App\Support\NumberInput;
-use Filament\Notifications\Notification;
 use Filament\Forms;
 use Filament\Forms\Form;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 class UnitConversionResource extends Resource
 {
@@ -65,28 +68,38 @@ class UnitConversionResource extends Resource
             ])
             ->actions([
                 Tables\Actions\EditAction::make()
-                    ->before(function (UnitConversion $record, array $data, Tables\Actions\EditAction $action) {
-                        $broken = app(UnitConverter::class)->recipesBrokenByChange($record, $data);
-                        if ($broken) {
-                            Notification::make()->danger()
-                                ->title('Tidak bisa mengubah konversi')
-                                ->body(UnitConversion::blockedMessage($broken, 'diubah'))
-                                ->send();
-                            $action->halt();
-                        }
-                    }),
+                    ->using(fn (UnitConversion $record, array $data, Tables\Actions\EditAction $action) => self::applyChange(
+                        $action, fn () => tap($record)->update($data),
+                    )),
                 Tables\Actions\DeleteAction::make()
-                    ->before(function (UnitConversion $record, Tables\Actions\DeleteAction $action) {
-                        $broken = app(UnitConverter::class)->recipesBrokenByChange($record);
-                        if ($broken) {
-                            Notification::make()->danger()
-                                ->title('Tidak bisa menghapus konversi')
-                                ->body(UnitConversion::blockedMessage($broken, 'dihapus'))
-                                ->send();
-                            $action->cancel();
-                        }
-                    }),
+                    ->failureNotificationTitle('Tidak bisa dihapus')
+                    ->using(fn (UnitConversion $record, Tables\Actions\DeleteAction $action) => (bool) self::applyChange(
+                        $action, fn () => $record->delete(),
+                    )),
             ]);
+    }
+
+    /**
+     * Jalankan perubahan konversi lalu hitung ulang HPP semua resep. Bila ada resep yang jadi tidak bisa
+     * dihitung (satuan tidak punya jalur konversi), perubahan dibatalkan seluruhnya.
+     */
+    public static function applyChange(Tables\Actions\Action | \Filament\Actions\Action $action, \Closure $change): mixed
+    {
+        try {
+            return DB::transaction(function () use ($change) {
+                $result = $change();
+                app(RecipeCostService::class)->recalculateAll();
+
+                return $result;
+            });
+        } catch (ConversionException | InvalidArgumentException $e) {
+            Notification::make()->danger()->title('Perubahan ditolak')
+                ->body('Ada resep yang tidak bisa dihitung lagi: '.$e->getMessage().' Perbaiki resepnya dulu.')
+                ->persistent()->send();
+            $action->halt();
+        }
+
+        return null;
     }
 
     public static function getPages(): array

@@ -13,7 +13,10 @@ class ManageUnitConversions extends ManageRecords
     protected function getHeaderActions(): array
     {
         return [
-            Actions\CreateAction::make(),
+            Actions\CreateAction::make()
+                ->using(fn (array $data, string $model, Actions\CreateAction $action) => UnitConversionResource::applyChange(
+                    $action, fn () => $model::create($data),
+                )),
         ];
     }
 }

@@ -38,6 +38,7 @@ class UserResource extends Resource
 
     public const ROLE_LABELS = [
         'owner' => 'Owner', 'manager' => 'Manager', 'chef' => 'Chef', 'inventory' => 'Inventory', 'cashier' => 'Kasir',
+        'waiter' => 'Waiters', 'kitchen' => 'Dapur', 'bar' => 'Bar',
     ];
 
     /** Owner: semua akun. Manager: hanya staf cabangnya. Lainnya: tidak ada. */

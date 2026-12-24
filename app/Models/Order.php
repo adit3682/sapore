@@ -13,7 +13,7 @@ class Order extends Model
     protected $fillable = ['dining_table_id', 'table_released_at', 
         'uuid', 'number', 'branch_id', 'cashier_id', 'order_type', 'table_label', 'status',
         'subtotal', 'tax_rate', 'tax_amount', 'service_rate', 'service_amount', 'total',
-        'payment_method', 'amount_paid', 'change_amount', 'refunded_total', 'paid_at', 'notes',
+        'payment_method', 'amount_paid', 'change_amount', 'refunded_total', 'paid_at', 'notes', 'customer_name', 'paid_by',
         'void_mode', 'void_reason', 'voided_by', 'voided_at', 'wasted_portions',
     ];
 
@@ -46,6 +46,11 @@ class Order extends Model
         return $this->hasMany(OrderItem::class);
     }
 
+    public function tickets(): HasMany
+    {
+        return $this->hasMany(KitchenTicket::class);
+    }
+
     public function returns(): HasMany
     {
         return $this->hasMany(OrderReturn::class);
@@ -65,6 +70,11 @@ class Order extends Model
     public function branch(): BelongsTo
     {
         return $this->belongsTo(Branch::class);
+    }
+
+    public function payer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'paid_by');
     }
 
     public function cashier(): BelongsTo

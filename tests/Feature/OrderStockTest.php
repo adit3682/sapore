@@ -71,11 +71,11 @@ class OrderStockTest extends TestCase
 
         $svc->replaceItems($order, $this->lines(20));
         $this->assertEquals(-3.0, $this->beras());
-        $svc->replaceItems($order, $this->lines(4), [], 'restock', 'Belum dimasak');
+        $svc->replaceItems($order, $this->lines(4), [], reductionMode: 'restock', reductionReason: 'Belum dimasak');
         $this->assertEquals(-0.6, $this->beras());
 
         $count = StockMovement::count();
-        $svc->replaceItems($order, $this->lines(4), [], 'restock', 'Belum dimasak'); // isi sama: tidak ada pergerakan baru
+        $svc->replaceItems($order, $this->lines(4), [], reductionMode: 'restock', reductionReason: 'Belum dimasak'); // isi sama: tidak ada pergerakan baru
         $svc->pay($order, 'qris');
         $this->assertSame($count, StockMovement::count());
         $this->assertEquals(-0.6, $this->beras());
@@ -84,7 +84,7 @@ class OrderStockTest extends TestCase
     public function test_void_returns_ingredients(): void
     {
         $order = $this->order(10);
-        app(OrderService::class)->void($order, 'restock', 'Belum dimasak');
+        app(OrderService::class)->void($order, reason: 'Belum dimasak', mode: 'restock');
 
         $this->assertEquals(0, $this->beras());
         $this->assertSame('restock', $order->fresh()->void_mode);
@@ -95,7 +95,7 @@ class OrderStockTest extends TestCase
     {
         $this->menu->update(['daily_quota' => 10]);
         $order = $this->order(4);
-        app(OrderService::class)->void($order, 'waste', 'Sudah dimasak');
+        app(OrderService::class)->void($order, reason: 'Sudah dimasak', mode: 'waste');
 
         $this->assertEquals(-0.6, $this->beras());
         $outCount = StockMovement::where('reference_type', 'order')->where('reference_id', $order->id)->where('type', \App\Enums\MovementType::Out)->count();
@@ -112,14 +112,14 @@ class OrderStockTest extends TestCase
         $svc = app(OrderService::class);
         $order = $this->order(10); // beras -1.5 kg, sold 10
 
-        $svc->replaceItems($order, $this->lines(4), [], 'waste', 'Salah pesan 6 porsi');
+        $svc->replaceItems($order, $this->lines(4), [], reductionMode: 'waste', reductionReason: 'Salah pesan 6 porsi');
         $this->assertEquals(-1.5, $this->beras()); // 0.6 aktif + 0.9 waste
         $this->assertSame(10, $this->sold());
         $this->artisan('sapore:recount-porsi')->assertSuccessful();
         $this->assertSame(10, $this->sold());
 
         // sisa 4 porsi dibatalkan sebelum dimasak (restock) -> hanya 6 porsi waste yang tersisa
-        $svc->void($order->fresh(), 'restock', 'Sisa belum dimasak');
+        $svc->void($order->fresh(), reason: 'Sisa belum dimasak', mode: 'restock');
         $this->assertEquals(-0.9, $this->beras());
         $this->assertSame(6, $this->sold());
         $this->artisan('sapore:recount-porsi')->assertSuccessful();
@@ -165,7 +165,7 @@ class OrderStockTest extends TestCase
         $this->assertSame(4, $this->sold());
         $this->order(3);
         $this->assertSame(7, $this->sold());
-        app(OrderService::class)->void($first, 'restock', 'Belum dimasak');
+        app(OrderService::class)->void($first, reason: 'Belum dimasak', mode: 'restock');
         $this->assertSame(3, $this->sold());
     }
 

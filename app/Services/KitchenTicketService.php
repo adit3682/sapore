@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Enums\Role;
 use App\Models\Menu;
 use App\Models\Order;
 use App\Models\PackageItem;
+use App\Support\Access;
 use App\Support\EscPos;
 
 /** Membagi item order per stasiun dapur dan merender struk dapur (ESC/POS + pratinjau teks). */
@@ -15,7 +17,7 @@ class KitchenTicketService
     /**
      * Item order -> baris per stasiun. Paket diurai menjadi menu isinya (masing-masing mengikuti stasiun kategorinya).
      *
-     * @param  array<int, array{type: string, id: int|string, name: string, qty: int|float}>  $lines
+     * @param  array<int, array{type: string, id: int|string, name: string, qty: int|float, notes?: ?string}>  $lines
      * @return array{food: array<int, array{qty: int, name: string, from: ?string}>, drink: array<int, array{qty: int, name: string, from: ?string}>}
      */
     public function stations(array $lines): array
@@ -38,11 +40,13 @@ class KitchenTicketService
                         'qty' => (int) ceil($qty * (float) $pi->qty - 0.0001),
                         'name' => $m?->name ?? 'Menu',
                         'from' => "{$qty}x {$l['name']}",
+                        'id' => (int) $pi->menu_id,
+                        'note' => $l['notes'] ?? null,
                     ];
                 }
             } else {
                 $station = ($menus[(int) $l['id']] ?? null)?->category?->station === 'drink' ? 'drink' : 'food';
-                $out[$station][] = ['qty' => $qty, 'name' => (string) $l['name'], 'from' => null];
+                $out[$station][] = ['qty' => $qty, 'name' => (string) $l['name'], 'from' => null, 'id' => (int) $l['id'], 'note' => $l['notes'] ?? null];
             }
         }
 
@@ -74,7 +78,10 @@ class KitchenTicketService
             $e->lr('Tipe', self::TYPE[$order->order_type] ?? (string) $order->order_type)
                 ->lr('Jam', now()->format('H:i'));
             if ($order->cashier?->name) {
-                $e->lr('Kasir', $order->cashier->name);
+                $e->lr(Access::roleOf($order->cashier) === Role::Waiter ? 'Waiters' : 'Kasir', $order->cashier->name);
+            }
+            if (filled($order->customer_name)) {
+                $e->bold(true)->lr('Pemesan', $order->customer_name)->bold(false);
             }
             $e->rule();
 
@@ -85,6 +92,9 @@ class KitchenTicketService
                 }
                 $group = $l['from'];
                 $e->bold(true)->size(1, 2)->wrap($l['qty'].'x '.$l['name'], $l['from'] !== null ? '  ' : '')->size(1, 1)->bold(false);
+                if (filled($l['note'] ?? null)) {
+                    $e->bold(true)->wrap('   >> '.$l['note'])->bold(false);
+                }
             }
 
             if ($showNotes && filled($order->notes)) {

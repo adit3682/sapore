@@ -71,7 +71,7 @@ class UserAdminTest extends TestCase
             'role' => 'chef', 'branch_id' => $this->b->id, // dicoba ke cabang lain: diabaikan
         ]);
         $this->assertSame($this->a->id, $chef->branch_id);
-        $this->assertSame(['chef', 'inventory', 'cashier'], $this->svc->assignableRoles($manager));
+        $this->assertSame(['chef', 'inventory', 'cashier', 'waiter', 'kitchen', 'bar'], $this->svc->assignableRoles($manager));
     }
 
     public function test_manager_cannot_create_manager_or_owner(): void

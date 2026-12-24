@@ -16,6 +16,7 @@ class OrderResource extends JsonResource
             'status' => $this->status->value,
             'order_type' => $this->order_type,
             'table_label' => $this->table_label,
+            'customer_name' => $this->customer_name,
             'dining_table_id' => $this->dining_table_id,
             'items' => $this->items->map(fn ($i) => [
                 'order_item_id' => $i->id, // dipakai klien untuk retur
@@ -23,6 +24,7 @@ class OrderResource extends JsonResource
                 'type' => $i->item_type,
                 'item_id' => $i->item_id, // id menu/paket pada katalog
                 'name' => $i->name,
+                'notes' => $i->notes,
                 'unit_price' => (string) $i->unit_price,
                 'qty' => (string) $i->qty,
                 'line_total' => (string) $i->line_total,

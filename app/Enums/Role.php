@@ -9,4 +9,7 @@ enum Role: string
     case Chef = 'chef';
     case Inventory = 'inventory';
     case Cashier = 'cashier';
+    case Waiter = 'waiter';   // mencatat pesanan seperti kasir, tanpa bayar
+    case Kitchen = 'kitchen'; // layar Dapur (makanan)
+    case Bar = 'bar';         // layar Bar (minuman)
 }

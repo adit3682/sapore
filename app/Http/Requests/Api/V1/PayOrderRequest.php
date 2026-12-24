@@ -9,7 +9,7 @@ class PayOrderRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return app(OrderService::class)->canSell($this->user());
+        return app(OrderService::class)->canPay($this->user());
     }
 
     public function rules(): array

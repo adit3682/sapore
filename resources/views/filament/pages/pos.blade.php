@@ -33,17 +33,7 @@
         .sp-btn.save { background: #1a365d; color: #fff; }
         .sp-btn.clear { background: #fff; color: #232d37; border: 1px solid #d9d2c7; }
         .sp-btn:disabled { opacity: .45; cursor: not-allowed; }
-        .sp-btn.void { background: #fff; color: #b94a48; border: 1px solid #e0b4ae; }
         .sp-muted { color: #64707d; font-size: 12px; }
-        .sp-modal-backdrop { position: fixed; inset: 0; z-index: 50; background: rgba(15, 23, 42, .45); display: flex; align-items: center; justify-content: center; padding: 16px; }
-        .sp-modal { background: #fffdfa; border: 1px solid #e6dfd3; border-radius: 14px; padding: 20px; width: 100%; max-width: 460px; color: #232d37; box-shadow: 0 20px 50px rgba(15, 35, 65, .25); max-height: 90vh; overflow-y: auto; }
-        .sp-mode-card { width: 100%; text-align: left; display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; border: 1px solid #d9d2c7; background: #fff; cursor: pointer; color: #232d37; }
-        .sp-mode-card.waste { border-color: #c26944; border-width: 1.5px; background: rgba(194, 105, 68, .08); }
-        .sp-mode-card.restock { border-color: #78907e; border-width: 1.5px; background: rgba(120, 144, 126, .10); }
-        .sp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 10px; }
-        .sp-chip { border: 1px solid #d9d2c7; background: #fff; border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; color: #232d37; }
-        .sp-chip:hover { background: #efeae3; }
-        .sp-modal-err { color: #b94a48; font-size: 12px; margin-top: 4px; }
     </style>
 
     <div class="sp-pos">
@@ -85,7 +75,7 @@
             <div style="display:flex;justify-content:space-between;align-items:baseline">
                 <strong style="font-size:16px">Pesanan Saat Ini</strong>
                 @if ($this->orderId)
-                    <span class="sp-muted">melanjutkan order tersimpan</span>
+                    <span class="sp-muted">{{ $this->readOnly ? 'hanya bisa dibayar' : 'melanjutkan order tersimpan' }}</span>
                 @endif
             </div>
 
@@ -106,6 +96,9 @@
                 </select>
             </div>
 
+            <input type="text" class="sp-input" style="margin-bottom:8px" maxlength="80" wire:model="customerName"
+                   placeholder="{{ $this->orderType === 'take_away' ? 'Nama pemesan (wajib)' : 'Nama pemesan (opsional)' }}" @disabled($this->readOnly)>
+
             @if (! empty($this->branchChoices()))
                 <select class="sp-input" wire:model="branchId" style="margin-bottom:8px">
                     <option value="">Pilih cabang…</option>
@@ -115,21 +108,38 @@
                 </select>
             @endif
 
-            @forelse ($sum['lines'] as $line)
-                @php $key = $line['type'] . ':' . $line['id']; @endphp
-                <div class="sp-row">
-                    <div style="flex:1">
-                        <div>{{ $line['name'] }}</div>
-                        <div class="sp-muted">{{ $rp($line['unit_price']) }}</div>
+            @php $keys = array_keys($this->cart); $presets = $this->notePresets(); $ro = $this->readOnly; $canPay = $this->canPay(); @endphp
+            @forelse ($sum['lines'] as $idx => $line)
+                @php $key = $keys[$idx] ?? ($line['type'] . ':' . $line['id']); @endphp
+                <div style="padding:8px 0;border-bottom:1px solid #efeae3" wire:key="line-{{ $key }}">
+                    <div class="sp-row" style="border-bottom:0;padding:0">
+                        <div style="flex:1">
+                            <div>{{ $line['name'] }}</div>
+                            <div class="sp-muted">{{ $rp($line['unit_price']) }}</div>
+                        </div>
+                        <div class="sp-qty" style="display:flex;align-items:center;gap:6px">
+                            <button type="button" wire:click="decrement('{{ $key }}')" @disabled($ro)>−</button>
+                            <span style="min-width:20px;text-align:center">{{ (int) $line['qty'] }}</span>
+                            <button type="button" wire:click="increment('{{ $key }}')" @disabled($ro)>+</button>
+                        </div>
+                        <div style="min-width:86px;text-align:right;font-weight:700">{{ $rp($line['line_total']) }}</div>
+                        <button type="button" wire:click="remove('{{ $key }}')" title="Hapus" @disabled($ro)
+                                style="border:1px solid #e0b4ae;color:#b94a48;background:#fff;border-radius:999px;width:22px;height:22px;cursor:pointer">×</button>
                     </div>
-                    <div class="sp-qty" style="display:flex;align-items:center;gap:6px">
-                        <button type="button" wire:click="decrement('{{ $key }}')">−</button>
-                        <span style="min-width:20px;text-align:center">{{ (int) $line['qty'] }}</span>
-                        <button type="button" wire:click="increment('{{ $key }}')">+</button>
-                    </div>
-                    <div style="min-width:86px;text-align:right;font-weight:700">{{ $rp($line['line_total']) }}</div>
-                    <button type="button" wire:click="remove('{{ $key }}')" title="Hapus"
-                            style="border:1px solid #e0b4ae;color:#b94a48;background:#fff;border-radius:999px;width:22px;height:22px;cursor:pointer">×</button>
+                    <input type="text" class="sp-input" style="margin-top:6px" maxlength="120" placeholder="Catatan, mis. Panas / Dingin"
+                           wire:model.blur="cart.{{ $key }}.notes" @disabled($ro)>
+                    @if (! $ro)
+                        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">
+                            @foreach ($presets as $preset)
+                                <button type="button" class="sp-tab" style="padding:2px 10px;font-size:11px"
+                                        wire:click="togglePreset('{{ $key }}', @js($preset))">{{ $preset }}</button>
+                            @endforeach
+                            @if ((int) $line['qty'] > 1)
+                                <button type="button" class="sp-tab" style="padding:2px 10px;font-size:11px"
+                                        wire:click="splitLine('{{ $key }}')">Pisah 1 porsi</button>
+                            @endif
+                        </div>
+                    @endif
                 </div>
             @empty
                 <p class="sp-muted" style="padding:16px 0">Belum ada item. Pilih menu di sebelah kiri.</p>
@@ -142,6 +152,7 @@
                 <div class="total"><span>Total</span><span>{{ $rp($sum['total']) }}</span></div>
             </div>
 
+            @if ($canPay)
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0 4px">
                 <select class="sp-input" wire:model.live="paymentMethod">
                     @foreach ($methods as $value => $label)
@@ -156,93 +167,19 @@
                 <div class="sp-muted" style="margin-bottom:8px">Kembalian: <strong>{{ $rp($this->change()) }}</strong></div>
             @endif
             @include('filament.partials.payment-instructions', ['accounts' => $this->paymentAccounts(), 'method' => $this->paymentMethod, 'total' => $sum['total'], 'rp' => $rp])
+            @endif
 
             <div style="display:grid;gap:8px;margin-top:8px">
-                <button type="button" class="sp-btn pay" wire:click="pay" wire:loading.attr="disabled" @disabled(empty($sum['lines']))>Bayar Sekarang</button>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-                    <button type="button" class="sp-btn save" wire:click="saveOrder" @disabled(empty($sum['lines']))>Simpan Order</button>
+                @if ($canPay)
+                    <button type="button" class="sp-btn pay" wire:click="pay" wire:loading.attr="disabled" @disabled(empty($sum['lines']))>Bayar Sekarang</button>
+                @endif
+                <div style="display:grid;grid-template-columns:{{ $ro ? '1fr' : '1fr 1fr' }};gap:8px">
+                    @if (! $ro)
+                        <button type="button" class="sp-btn {{ $canPay ? 'save' : 'pay' }}" wire:click="saveOrder" @disabled(empty($sum['lines']))>{{ $canPay ? 'Simpan Order' : 'Kirim Pesanan' }}</button>
+                    @endif
                     <button type="button" class="sp-btn clear" wire:click="clearCart">Clear</button>
                 </div>
-                @if ($this->orderId)
-                    <button type="button" class="sp-btn void" wire:click="requestVoid" wire:loading.attr="disabled">Batalkan Order (Void)</button>
-                @endif
             </div>
         </div>
     </div>
-
-    @if ($this->showReasonModal)
-        @php
-            $isVoidAction = $this->pendingAction === 'void';
-            $modalReduced = $isVoidAction ? [] : $this->reducedItems();
-            $modalSubmit = match ($this->pendingAction) {
-                'void' => 'Batalkan Order',
-                'pay' => 'Lanjutkan & Bayar',
-                default => 'Simpan Perubahan',
-            };
-        @endphp
-        <div class="sp-modal-backdrop" wire:click.self="closeReasonModal">
-            <div class="sp-modal" role="dialog" aria-modal="true">
-                <h3 style="margin:0 0 6px;font-size:18px;font-weight:800">
-                    {{ $isVoidAction ? 'Batalkan order ini?' : 'Kurangi / hapus item?' }}
-                </h3>
-                @if ($isVoidAction)
-                    <p style="margin:0 0 12px;font-size:13px;color:#64707d">
-                        Pilih apakah makanan sudah dimasak atau belum agar stok &amp; kuota porsi tetap akurat.
-                    </p>
-                @else
-                    <p style="margin:0 0 6px;font-size:13px;color:#64707d">
-                        Perubahan ini mengurangi pesanan yang sudah tersimpan:
-                    </p>
-                    <ul style="margin:0 0 10px 18px;padding:0;font-size:13px">
-                        @foreach ($modalReduced as $label)
-                            <li>{{ $label }}</li>
-                        @endforeach
-                    </ul>
-                    <p style="margin:0 0 12px;font-size:13px;color:#64707d">
-                        Pilih apakah item tersebut sudah dimasak atau belum.
-                    </p>
-                @endif
-
-                <div style="display:grid;gap:8px">
-                    <button type="button"
-                            class="sp-mode-card {{ $this->reductionMode === 'waste' ? 'waste' : '' }}"
-                            wire:click="$set('reductionMode', 'waste')">
-                        <span style="font-size:16px;line-height:1.1;color:{{ $this->reductionMode === 'waste' ? '#c26944' : '#64707d' }}">{{ $this->reductionMode === 'waste' ? '●' : '○' }}</span>
-                        <span>
-                            <strong style="display:block;font-size:13px">Sudah dimasak (waste)</strong>
-                            <span class="sp-muted">Bahan dicatat sebagai waste dan kuota porsi tidak kembali.</span>
-                        </span>
-                    </button>
-                    <button type="button"
-                            class="sp-mode-card {{ $this->reductionMode === 'restock' ? 'restock' : '' }}"
-                            wire:click="$set('reductionMode', 'restock')">
-                        <span style="font-size:16px;line-height:1.1;color:{{ $this->reductionMode === 'restock' ? '#78907e' : '#64707d' }}">{{ $this->reductionMode === 'restock' ? '●' : '○' }}</span>
-                        <span>
-                            <strong style="display:block;font-size:13px">Belum dimasak (kembali ke stok)</strong>
-                            <span class="sp-muted">Bahan &amp; kuota porsi dikembalikan ke stok.</span>
-                        </span>
-                    </button>
-                </div>
-
-                <div class="sp-chips">
-                    @foreach ($this->quickReasons() as $preset)
-                        <button type="button" class="sp-chip" wire:click="setQuickReason('{{ $preset }}')">{{ $preset }}</button>
-                    @endforeach
-                </div>
-
-                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">Alasan (wajib, min. 3 karakter)</label>
-                <textarea class="sp-input" rows="2" maxlength="500"
-                          placeholder="Contoh: Salah input, tamu batal..."
-                          wire:model="reductionReason"></textarea>
-                @if ($this->reasonError)
-                    <div class="sp-modal-err">{{ $this->reasonError }}</div>
-                @endif
-
-                <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
-                    <button type="button" class="sp-btn clear" style="width:auto;padding:9px 16px" wire:click="closeReasonModal">Batal</button>
-                    <button type="button" class="sp-btn pay" style="width:auto;padding:9px 16px" wire:click="confirmReasonModal" wire:loading.attr="disabled">{{ $modalSubmit }}</button>
-                </div>
-            </div>
-        </div>
-    @endif
 </x-filament-panels::page>

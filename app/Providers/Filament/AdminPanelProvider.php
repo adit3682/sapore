@@ -34,6 +34,7 @@ class AdminPanelProvider extends PanelProvider
             ->id('admin')
             ->path('admin')
             ->login()
+            ->homeUrl(fn (): ?string => \App\Filament\Pages\Dashboard::landingUrl())
 
             // Merek & tema
             ->brandName('SAPORÉ')

@@ -231,6 +231,22 @@ class OrderReturnTest extends TestCase
         $this->assertEquals(0, (float) $order->fresh()->refunded_total);
     }
 
+    public function test_restock_return_lowers_cost_in_reports(): void
+    {
+        Carbon::setTestNow('2026-11-23 10:00:00');
+        $order = $this->paidOrder();
+        $this->returns->create($order, $this->payload($order, '4', ['mode' => 'restock']), $this->manager);
+
+        $reports = app(ReportService::class);
+        $from = Carbon::parse('2026-11-01')->startOfDay();
+        $to = Carbon::parse('2026-11-30')->endOfDay();
+
+        $day = $reports->salesDaily($from, $to, null)['rows'][0];
+        $this->assertEquals(50676, (float) $day['cost']);        // 84.460 - 33.784: bahan kembali ke stok
+        $this->assertEquals(189324, (float) $day['margin']);
+        $this->assertEquals(50676, (float) $reports->menuMargin($from, $to, null)['rows'][0]['cost']);
+    }
+
     public function test_reports_subtract_returns_on_the_return_date(): void
     {
         Carbon::setTestNow('2026-11-23 10:00:00');
@@ -246,7 +262,7 @@ class OrderReturnTest extends TestCase
         $this->assertEquals(240000, (float) $day['subtotal']);   // 400.000 - 160.000
         $this->assertEquals(24000, (float) $day['tax']);
         $this->assertEquals(276000, (float) $day['total']);      // 460.000 - 184.000
-        $this->assertEquals(84460, (float) $day['cost']);        // retur waste: HPP tetap dibebankan
+        $this->assertEquals(84460, (float) $day['cost']);        // retur waste: bahan terbuang, HPP tidak turun
         $this->assertEquals(155540, (float) $day['margin']);     // 240.000 - 84.460
         $this->assertEquals(160000, (float) $day['returns']);
         $this->assertEquals(1, $day['orders']);

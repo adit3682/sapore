@@ -70,18 +70,21 @@ class OrderResource extends Resource
                     ->color(fn ($state) => self::statusColor($state)),
                 Infolists\Components\TextEntry::make('created_at')->label('Dibuat')->dateTime('d M Y H:i'),
                 Infolists\Components\TextEntry::make('table_label')->label('Meja')->placeholder('-'),
-                Infolists\Components\TextEntry::make('cashier.name')->label('Kasir')->placeholder('-'),
+                Infolists\Components\TextEntry::make('customer_name')->label('Pemesan')->placeholder('-'),
+                Infolists\Components\TextEntry::make('cashier.name')->label('Dicatat oleh')->placeholder('-'),
+                Infolists\Components\TextEntry::make('payer.name')->label('Dibayar kasir')->placeholder('-'),
                 Infolists\Components\TextEntry::make('payment_method')->label('Pembayaran')
                     ->formatStateUsing(fn ($state) => self::METHOD[$state] ?? $state)->placeholder('-'),
             ])->columns(3),
             Infolists\Components\Section::make('Item')->schema([
                 Infolists\Components\RepeatableEntry::make('items')->label('')->schema([
                     Infolists\Components\TextEntry::make('name')->label('Menu'),
+                    Infolists\Components\TextEntry::make('notes')->label('Catatan')->placeholder('-'),
                     Infolists\Components\TextEntry::make('qty')->label('Jumlah')
                         ->formatStateUsing(fn ($state) => rtrim(rtrim((string) $state, '0'), '.')),
                     Infolists\Components\TextEntry::make('unit_price')->label('Harga')->formatStateUsing($rp),
                     Infolists\Components\TextEntry::make('line_total')->label('Subtotal')->formatStateUsing($rp),
-                ])->columns(4),
+                ])->columns(5),
             ]),
             Infolists\Components\Section::make('Pembatalan')
                 ->visible(fn ($record) => $record->status === OrderStatus::Void)
@@ -90,6 +93,7 @@ class OrderResource extends Resource
                         ->formatStateUsing(fn ($state) => match ($state) {
                             'restock' => 'Belum dimasak (kembali ke stok)',
                             'waste' => 'Sudah dimasak (waste)',
+                            'partial' => 'Sebagian sudah diproses (sebagian waste)',
                             default => '-',
                         }),
                     Infolists\Components\TextEntry::make('voided_at')->label('Waktu batal')->dateTime('d M Y H:i')->placeholder('-'),
@@ -130,7 +134,8 @@ class OrderResource extends Resource
                 Tables\Columns\TextColumn::make('number')->label('No.')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('created_at')->label('Waktu')->dateTime('d M Y H:i')->sortable(),
                 Tables\Columns\TextColumn::make('table_label')->label('Meja')->placeholder('-'),
-                Tables\Columns\TextColumn::make('cashier.name')->label('Kasir')->placeholder('-'),
+                Tables\Columns\TextColumn::make('customer_name')->label('Pemesan')->placeholder('-')->searchable(),
+                Tables\Columns\TextColumn::make('cashier.name')->label('Dicatat oleh')->placeholder('-'),
                 Tables\Columns\TextColumn::make('total')->label('Total')->formatStateUsing(fn ($state) => RecipeCostService::rupiah($state)),
                 Tables\Columns\TextColumn::make('retur')->label('Retur')->badge()
                     ->state(fn (Order $r) => ['none' => null, 'partial' => 'Sebagian', 'full' => 'Penuh'][$r->returnState()])
@@ -163,26 +168,21 @@ class OrderResource extends Resource
             ->actions([
                 Tables\Actions\ViewAction::make(),
                 Tables\Actions\Action::make('void')->label('Batalkan')->icon('heroicon-o-x-circle')->color('danger')
+                    ->requiresConfirmation()
                     ->modalHeading('Batalkan Order')
-                    ->modalDescription('Pilih apakah makanan sudah dimasak atau belum agar stok & kuota porsi tetap akurat.')
-                    ->modalSubmitActionLabel('Batalkan Order')
-                    ->form([
-                        Forms\Components\Radio::make('mode')->label('Kondisi makanan')->required()->default('waste')
-                            ->options([
-                                'waste' => 'Sudah dimasak (catat sebagai waste, porsi tidak kembali)',
-                                'restock' => 'Belum dimasak (bahan & kuota porsi kembali ke stok)',
-                            ]),
-                        Forms\Components\Textarea::make('reason')->label('Alasan pembatalan')
-                            ->required()->minLength(3)->maxLength(500)->rows(2),
+                    ->modalDescription(fn (Order $record) => $record->tickets()->whereIn('status', \App\Models\KitchenTicket::PROCESSED)->exists()
+                        ? 'Pesanan ini sudah mulai dikerjakan dapur/bar. Bahannya tidak kembali ke stok, melainkan dicatat sebagai waste.'
+                        : 'Bahan dan kuota porsi akan dikembalikan ke stok.')
+                    ->form(fn (Order $record) => [
+                        Forms\Components\Textarea::make('reason')->label('Alasan pembatalan')->rows(2)->maxLength(300)
+                            ->required(fn () => $record->tickets()->whereIn('status', \App\Models\KitchenTicket::PROCESSED)->exists()),
                     ])
                     ->visible(fn (Order $record) => Access::can(auth()->user(), 'orders', 'void')
                         && $record->status === OrderStatus::Open)
                     ->action(function (Order $record, array $data) {
                         try {
-                            app(OrderService::class)->void($record, $data['mode'], $data['reason'], auth()->id());
-                            Notification::make()->success()->title('Order dibatalkan')
-                                ->body($data['mode'] === 'waste' ? 'Bahan dicatat sebagai waste.' : 'Bahan & kuota porsi dikembalikan.')
-                                ->send();
+                            app(OrderService::class)->void($record, $data['reason'] ?? null, auth()->user());
+                            Notification::make()->success()->title('Order dibatalkan')->send();
                         } catch (\Throwable $e) {
                             Notification::make()->danger()->title('Gagal')->body($e->getMessage())->send();
                         }

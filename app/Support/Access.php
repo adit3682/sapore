@@ -56,13 +56,15 @@ final class Access
             'recap' => ['owner' => ['view'], 'manager' => ['view'], 'cashier' => ['view']], // Rekap Harian
             'payment_accounts' => ['owner' => $crud, 'manager' => ['view', 'create', 'update'], 'cashier' => $r], // Rekening & QRIS
             'table_status' => [ // mengosongkan meja yang sudah dibayar
-                'owner' => ['view', 'update'], 'manager' => ['view', 'update'], 'cashier' => ['view', 'update'], 'chef' => ['view'],
+                'owner' => ['view', 'update'], 'manager' => ['view', 'update'], 'cashier' => ['view', 'update'], 'chef' => ['view'], 'waiter' => ['view'],
             ],
             'tables' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r, 'cashier' => $r], // Manajemen Meja
             'daily_stock' => [ // Stok Menu Harian: kuota porsi per hari
                 'owner' => $crud, 'manager' => $crud, 'chef' => ['view', 'create', 'update'], 'cashier' => $r,
             ],
-            'pos' => ['owner' => $cr, 'manager' => $cr, 'cashier' => $cr],
+            'pos' => ['owner' => $cr, 'manager' => $cr, 'cashier' => $cr, 'waiter' => $cr],
+            // Layar Dapur / Bar: melihat tiket stasiunnya dan mengubah statusnya
+            'kitchen_screen' => ['owner' => ['view', 'update'], 'manager' => ['view', 'update'], 'kitchen' => ['view', 'update'], 'bar' => ['view', 'update']],
             'orders' => [
                 'owner' => ['view', 'void', 'refund'], 'manager' => ['view', 'void', 'refund'], 'cashier' => ['view', 'void'],
             ],

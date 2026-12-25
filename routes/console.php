@@ -9,3 +9,4 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('sapore:purge-trash')->dailyAt('03:00');
+Schedule::command('sapore:backup')->dailyAt('02:00');

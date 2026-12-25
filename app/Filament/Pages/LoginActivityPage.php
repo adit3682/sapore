@@ -56,7 +56,9 @@ class LoginActivityPage extends Page implements HasTable
     {
         return $table
             ->query(
-                User::query()->with(['branch', 'latestLoginLog'])->withCount([
+                User::query()->with(['branch', 'latestLoginLog'])
+                    ->when(! \App\Support\Access::isSuperAdmin(auth()->user()), fn ($q) => $q->where('role', '!=', 'super_admin'))
+                    ->withCount([
                     'loginLogs as failed_24h' => fn (Builder $q) => $q->where('event', 'failed')->where('created_at', '>=', now()->subDay()),
                 ])
             )

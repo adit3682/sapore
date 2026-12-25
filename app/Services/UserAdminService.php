@@ -33,7 +33,7 @@ class UserAdminService
     public function assignableRoles(User $actor): array
     {
         return match (Access::roleOf($actor)) {
-            Role::Owner => array_map(fn (Role $r) => $r->value, Role::cases()),
+            Role::Owner => array_values(array_filter(array_map(fn (Role $r) => $r->value, Role::cases()), fn ($v) => $v !== 'super_admin')),
             Role::Manager => self::STAFF_ROLES,
             default => [],
         };
@@ -42,6 +42,11 @@ class UserAdminService
     public function canManage(User $actor, User $target): bool
     {
         if ($actor->is_active === false) {
+            return false;
+        }
+
+        // akun Super Admin hanya bisa disentuh Super Admin
+        if ($this->roleValue($target) === 'super_admin' && ! Access::isSuperAdmin($actor)) {
             return false;
         }
 

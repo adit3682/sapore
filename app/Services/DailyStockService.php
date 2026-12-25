@@ -214,6 +214,30 @@ class DailyStockService
      *
      * @return array<int, int> menu_id => porsi
      */
+    /**
+     * Hitung ulang porsi "terpesan" dari order. Mengembalikan baris yang berbeda (dan memperbaikinya kecuali $dryRun).
+     *
+     * @return array<int, array{date: string, branch_id: int, menu_id: int, from: int, to: int}>
+     */
+    public function recount(string $fromDate, bool $dryRun = false): array
+    {
+        $cache = [];
+        $changes = [];
+        foreach (DailyMenuStock::whereDate('stock_date', '>=', $fromDate)->get() as $row) {
+            $date = $row->stock_date->toDateString();
+            $cache["{$row->branch_id}|{$date}"] ??= $this->orderedByMenu($row->branch_id, $date);
+            $sold = $cache["{$row->branch_id}|{$date}"][$row->menu_id] ?? 0;
+            if ($sold !== $row->sold) {
+                $changes[] = ['date' => $date, 'branch_id' => $row->branch_id, 'menu_id' => $row->menu_id, 'from' => (int) $row->sold, 'to' => $sold];
+                if (! $dryRun) {
+                    $row->update(['sold' => $sold]);
+                }
+            }
+        }
+
+        return $changes;
+    }
+
     public function orderedByMenu(int $branchId, string $date, ?int $exceptOrderId = null): array
     {
         $orders = Order::with(['items', 'returns.items'])

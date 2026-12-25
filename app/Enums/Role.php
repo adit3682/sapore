@@ -5,6 +5,7 @@ namespace App\Enums;
 enum Role: string
 {
     case Owner = 'owner';
+    case SuperAdmin = 'super_admin'; // dibuat lewat perintah server; di dalam aplikasi diperlakukan seperti Owner + alat pemantauan
     case Manager = 'manager';
     case Chef = 'chef';
     case Inventory = 'inventory';

@@ -49,7 +49,7 @@ class UserResource extends Resource
         $role = Access::roleOf($actor);
 
         return match ($role) {
-            Role::Owner => $query,
+            Role::Owner => Access::isSuperAdmin($actor) ? $query : $query->where('role', '!=', 'super_admin'),
             Role::Manager => $query->where('branch_id', $actor->branch_id)->whereIn('role', UserAdminService::STAFF_ROLES),
             default => $query->whereRaw('1 = 0'),
         };

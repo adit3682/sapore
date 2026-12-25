@@ -12,7 +12,7 @@ class PurchaseRequest extends Model
 {
     protected $fillable = [
         'uuid', 'number', 'branch_id', 'production_plan_id', 'status', 'total_estimated',
-        'created_by', 'approved_by', 'approved_at',
+        'created_by', 'approved_by', 'approved_at', 'notes',
     ];
 
     protected $casts = [

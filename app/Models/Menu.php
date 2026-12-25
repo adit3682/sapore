@@ -3,10 +3,13 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Menu extends Model
 {
+    use SoftDeletes;
+
     protected $fillable = ['image_path', 'daily_quota', 'code', 'name', 'category_id', 'recipe_id', 'selling_price', 'is_active'];
 
     protected $casts = [
@@ -29,5 +32,10 @@ class Menu extends Model
     public function imageUrl(): ?string
     {
         return $this->image_path ? url('/storage/'.ltrim($this->image_path, '/')) : null;
+    }
+
+    public function deleter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by');
     }
 }

@@ -144,7 +144,7 @@ class BomExplosionService
     /** @param array<int, string> $totals */
     private function addMenu(int $menuId, string $portions, array &$totals): void
     {
-        $menu = Menu::findOrFail($menuId);
+        $menu = Menu::withTrashed()->findOrFail($menuId);
         $recipe = $this->recipe($menu->recipe_id);
 
         $yield = UnitConverter::normalize($recipe->yield_qty);

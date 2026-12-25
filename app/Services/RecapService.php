@@ -16,7 +16,7 @@ class RecapService
     /** @return array<string, mixed> */
     public function daily(int $branchId, string $date): array
     {
-        $paid = fn () => DB::table('orders')->whereIn('status', ['paid', 'returned'])
+        $paid = fn () => DB::table('orders')->whereNull('orders.deleted_at')->whereIn('status', ['paid', 'returned'])
             ->where('branch_id', $branchId)->whereDate('paid_at', $date);
 
         $sum = $paid()->selectRaw('COUNT(*) as c, COALESCE(SUM(subtotal),0) as subtotal, COALESCE(SUM(tax_amount),0) as tax, COALESCE(SUM(service_amount),0) as service, COALESCE(SUM(total),0) as total')->first();
@@ -27,7 +27,7 @@ class RecapService
         $ret = $returns()->selectRaw('COUNT(*) as c, COALESCE(SUM(total_refund),0) as total')->first();
         $retByMethod = $returns()->selectRaw('refund_method as k, COALESCE(SUM(total_refund),0) as total')->groupBy('refund_method')->pluck('total', 'k');
 
-        $items = DB::table('order_items')->join('orders', 'orders.id', '=', 'order_items.order_id')
+        $items = DB::table('order_items')->join('orders', 'orders.id', '=', 'order_items.order_id')->whereNull('orders.deleted_at')
             ->whereIn('orders.status', ['paid', 'returned'])->where('orders.branch_id', $branchId)->whereDate('orders.paid_at', $date)
             ->selectRaw('order_items.name as name, SUM(order_items.qty) as qty, SUM(order_items.line_total) as total')
             ->groupBy('order_items.name')->orderByDesc('qty')->orderBy('order_items.name')->limit(15)->get();
@@ -51,8 +51,8 @@ class RecapService
             'by_type' => $byType->map(fn ($r) => ['label' => self::TYPE[$r->k] ?? (string) $r->k, 'count' => (int) $r->c, 'total' => (float) $r->total])->values()->all(),
             'cash_expected' => $cashSales - $cashRefunds, // tunai yang seharusnya ada di laci dari penjualan hari itu
             'items' => $items->map(fn ($r) => ['name' => $r->name, 'qty' => (float) $r->qty, 'total' => (float) $r->total])->all(),
-            'voided' => DB::table('orders')->where('branch_id', $branchId)->where('status', 'void')->whereDate('created_at', $date)->count(),
-            'open' => DB::table('orders')->where('branch_id', $branchId)->where('status', 'open')->count(),
+            'voided' => DB::table('orders')->whereNull('orders.deleted_at')->where('branch_id', $branchId)->where('status', 'void')->whereDate('created_at', $date)->count(),
+            'open' => DB::table('orders')->whereNull('orders.deleted_at')->where('branch_id', $branchId)->where('status', 'open')->count(),
             'stock' => DailyMenuStock::with('menu')->where('branch_id', $branchId)->whereDate('stock_date', $date)->get()
                 ->map(fn ($s) => ['name' => $s->menu?->name ?? '-', 'quota' => $s->quota, 'sold' => $s->sold, 'left' => $s->remaining()])
                 ->sortBy('name')->values()->all(),

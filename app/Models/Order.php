@@ -4,12 +4,15 @@ namespace App\Models;
 
 use App\Enums\OrderStatus;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
 class Order extends Model
 {
+    use SoftDeletes;
+
     protected $fillable = ['dining_table_id', 'table_released_at', 
         'uuid', 'number', 'branch_id', 'cashier_id', 'order_type', 'table_label', 'status',
         'subtotal', 'tax_rate', 'tax_amount', 'service_rate', 'service_amount', 'total',
@@ -112,5 +115,10 @@ class Order extends Model
     public function diningTable(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
         return $this->belongsTo(DiningTable::class);
+    }
+
+    public function deleter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by');
     }
 }

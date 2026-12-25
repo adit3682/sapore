@@ -84,7 +84,8 @@ class AccessTest extends TestCase
         $this->assertFalse(Access::can($chef, 'purchase_requests', 'approve'));
         $this->assertTrue(Access::can($chef, 'purchase_requests', 'create'));
         $this->assertTrue(Access::can($inv, 'purchase_requests', 'submit'));
-        $this->assertFalse(Access::can($cashier, 'purchase_requests', 'view'));
+        $this->assertTrue(Access::can($cashier, 'purchase_requests', 'create')); // semua role boleh mengajukan
+        $this->assertFalse(Access::can($cashier, 'purchase_requests', 'approve'));
 
         // Penjualan
         $this->assertTrue(Access::can($cashier, 'pos', 'create'));

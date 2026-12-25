@@ -95,14 +95,14 @@ class MenuResource extends Resource
                 Tables\Columns\TextColumn::make('code')->label('Kode')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('name')->label('Nama')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('category.name')->label('Kategori')->placeholder('-'),
-                Tables\Columns\TextColumn::make('recipe.name')->label('Resep'),
-                Tables\Columns\TextColumn::make('hpp')->label('HPP')
+                Tables\Columns\TextColumn::make('recipe.name')->label('Resep')->visible(fn () => Access::can(auth()->user(), 'menus', 'update')),
+                Tables\Columns\TextColumn::make('hpp')->label('HPP')->visible(fn () => Access::can(auth()->user(), 'menus', 'update'))
                     ->state(fn (Menu $r) => RecipeCostService::rupiah($cost->menuCost($r))),
                 Tables\Columns\TextColumn::make('selling_price')->label('Harga jual')
                     ->formatStateUsing(fn ($state) => RecipeCostService::rupiah($state)),
-                Tables\Columns\TextColumn::make('food_cost')->label('Food cost')
+                Tables\Columns\TextColumn::make('food_cost')->label('Food cost')->visible(fn () => Access::can(auth()->user(), 'menus', 'update'))
                     ->state(fn (Menu $r) => ($p = $cost->summarize($cost->menuCost($r), $r->selling_price)['food_cost_pct']) === null ? '-' : $p.'%'),
-                Tables\Columns\TextColumn::make('margin')->label('Margin')
+                Tables\Columns\TextColumn::make('margin')->label('Margin')->visible(fn () => Access::can(auth()->user(), 'menus', 'update'))
                     ->state(fn (Menu $r) => RecipeCostService::rupiah($cost->summarize($cost->menuCost($r), $r->selling_price)['margin'])),
                 Tables\Columns\ToggleColumn::make('is_active')->label('Aktif')
                     ->disabled(fn () => ! Access::can(auth()->user(), 'menus', 'update')),
@@ -112,7 +112,27 @@ class MenuResource extends Resource
                     ->relationship('category', 'name', fn (Builder $query) => $query->where('type', 'menu')),
                 Tables\Filters\TernaryFilter::make('is_active')->label('Aktif'),
             ])
-            ->actions([Tables\Actions\EditAction::make()])
+            ->actions([
+                Tables\Actions\EditAction::make(),
+                Tables\Actions\Action::make('hapus')->label('Hapus')->icon('heroicon-o-trash')->color('danger')
+                    ->visible(fn () => Access::can(auth()->user(), 'menus', 'delete'))
+                    ->modalHeading('Hapus menu')
+                    ->modalDescription('Menu masuk Sampah dan bisa dipulihkan. Riwayat order lama tidak berubah.')
+                    ->form([
+                        Forms\Components\Textarea::make('reason')->label('Alasan')->required()->minLength(3)->maxLength(300)->rows(2),
+                        Forms\Components\TextInput::make('password')->label('Password hapus')->password()->revealable()->required()
+                            ->visible(fn () => app(\App\Services\DeletionService::class)->needsPassword(auth()->user())),
+                    ])
+                    ->modalSubmitActionLabel('Hapus')
+                    ->action(function (Menu $record, array $data) {
+                        try {
+                            app(\App\Services\DeletionService::class)->deleteMenu($record, $data['reason'], auth()->user(), $data['password'] ?? null);
+                            \Filament\Notifications\Notification::make()->success()->title('Menu dihapus')->body('Bisa dipulihkan dari menu Sampah.')->send();
+                        } catch (\Throwable $e) {
+                            \Filament\Notifications\Notification::make()->danger()->title('Tidak bisa dihapus')->body($e->getMessage())->send();
+                        }
+                    }),
+            ])
             ->defaultSort('code');
     }
 

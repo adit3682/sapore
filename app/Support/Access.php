@@ -30,7 +30,7 @@ final class Access
             'users' => ['owner' => $crud, 'manager' => $crud], // manager dibatasi lagi oleh UserAdminService
             'master_data' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r, 'inventory' => $crud],
             'recipes' => ['owner' => $crud, 'manager' => $crud, 'chef' => $crud],
-            'menus' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r],
+            'menus' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r, 'cashier' => ['view', 'delete']], // kasir: hanya hapus (dengan password hapus)
             'production_plans' => [
                 'owner' => [...$crud, 'generate_pr'], 'manager' => [...$crud, 'generate_pr'],
                 'chef' => [...$crud, 'generate_pr'], 'inventory' => ['view', 'generate_pr'],
@@ -43,8 +43,11 @@ final class Access
             'goods_receipts' => ['owner' => $cr, 'manager' => $cr, 'inventory' => $cr],
             // PR dibuat dari Rencana Produksi (generate_pr). "submit" = mengajukan PR draft supaya bisa diputuskan.
             'purchase_requests' => [
-                'owner' => ['view', 'submit', 'approve'], 'manager' => ['view', 'submit', 'approve'],
+                'owner' => ['view', 'create', 'submit', 'approve'], 'manager' => ['view', 'create', 'submit', 'approve'],
                 'chef' => ['view', 'create', 'submit'], 'inventory' => ['view', 'create', 'submit'],
+                // semua role boleh mengajukan kebutuhan; mereka hanya melihat pengajuannya sendiri
+                'cashier' => ['view', 'create', 'submit'], 'waiter' => ['view', 'create', 'submit'],
+                'kitchen' => ['view', 'create', 'submit'], 'bar' => ['view', 'create', 'submit'],
             ],
             'stock_opnames' => [
                 'owner' => [...$crud, 'confirm'], 'manager' => [...$crud, 'confirm'], 'inventory' => [...$crud, 'confirm'],
@@ -66,8 +69,10 @@ final class Access
             // Layar Dapur / Bar: melihat tiket stasiunnya dan mengubah statusnya
             'kitchen_screen' => ['owner' => ['view', 'update'], 'manager' => ['view', 'update'], 'kitchen' => ['view', 'update'], 'bar' => ['view', 'update']],
             'orders' => [
-                'owner' => ['view', 'void', 'refund'], 'manager' => ['view', 'void', 'refund'], 'cashier' => ['view', 'void'],
+                'owner' => ['view', 'void', 'refund', 'delete'], 'manager' => ['view', 'void', 'refund', 'delete'], 'cashier' => ['view', 'void', 'delete'],
             ],
+            // Sampah: order dan menu yang dihapus. Memulihkan: Owner & Manager. Membuang permanen: Owner.
+            'trash' => ['owner' => ['view', 'restore', 'purge'], 'manager' => ['view', 'restore']],
         ];
     }
 

@@ -40,6 +40,28 @@ class ViewOrder extends ViewRecord
                 ->visible(fn () => Access::can(auth()->user(), 'pos', 'create') && $this->record->status === OrderStatus::Open)
                 ->url(fn () => PosPage::getUrl(['order' => $this->record->id])),
 
+            Actions\Action::make('delete')->label('Hapus')->icon('heroicon-o-trash')->color('gray')
+                ->visible(fn () => app(\App\Services\DeletionService::class)->canDeleteOrder(auth()->user(), $this->record))
+                ->modalHeading('Hapus order')
+                ->modalDescription(fn () => in_array($this->record->status, [OrderStatus::Paid, OrderStatus::Returned], true)
+                    ? 'Order yang sudah dibayar dihapus dari laporan, tapi stok TIDAK dikembalikan. Pakai Retur bila pelanggan mengembalikan makanan. Order masuk Sampah dan bisa dipulihkan.'
+                    : 'Order masuk Sampah dan bisa dipulihkan. Bila masih menahan stok, bahan dikembalikan (atau dicatat waste bila sudah dikerjakan).')
+                ->form(fn () => [
+                    Forms\Components\Textarea::make('reason')->label('Alasan')->required()->minLength(3)->maxLength(300)->rows(2),
+                    Forms\Components\TextInput::make('password')->label('Password hapus')->password()->revealable()->required()
+                        ->visible(fn () => app(\App\Services\DeletionService::class)->needsPassword(auth()->user())),
+                ])
+                ->modalSubmitActionLabel('Hapus')
+                ->action(function (array $data) {
+                    try {
+                        app(\App\Services\DeletionService::class)->deleteOrder($this->record, $data['reason'], auth()->user(), $data['password'] ?? null);
+                        Notification::make()->success()->title('Order dihapus')->body('Bisa dipulihkan dari menu Sampah.')->send();
+                        $this->redirect(OrderResource::getUrl('index'));
+                    } catch (\Throwable $e) {
+                        Notification::make()->danger()->title('Tidak bisa dihapus')->body($e->getMessage())->send();
+                    }
+                }),
+
             Actions\Action::make('void')->label('Batalkan Order')->icon('heroicon-o-x-circle')->color('danger')
                 ->requiresConfirmation()
                 ->modalDescription(fn () => $this->record->tickets()->whereIn('status', \App\Models\KitchenTicket::PROCESSED)->exists()

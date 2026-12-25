@@ -5,6 +5,7 @@ namespace App\Filament\Resources;
 use App\Filament\Support\ScopesToBranch;
 use App\Filament\Support\ChecksAccess;
 use App\Enums\PurchaseRequestStatus;
+use App\Enums\Role;
 use App\Filament\Resources\PurchaseRequestResource\Pages;
 use App\Models\PurchaseRequest;
 use App\Services\RecipeCostService;
@@ -17,7 +18,9 @@ use Filament\Tables\Table;
 
 class PurchaseRequestResource extends Resource
 {
-    use ChecksAccess, ScopesToBranch;
+    use ChecksAccess, ScopesToBranch {
+        ScopesToBranch::getEloquentQuery as protected branchScopedQuery;
+    }
 
     protected static string $accessKey = 'purchase_requests';
 
@@ -33,9 +36,41 @@ class PurchaseRequestResource extends Resource
 
     protected static ?int $navigationSort = 20;
 
+    /** Dibuat dari Rencana Produksi atau diajukan manual oleh role mana pun. */
     public static function canCreate(): bool
     {
-        return false; // dibuat dari Rencana Produksi
+        return Access::can(auth()->user(), 'purchase_requests', 'create');
+    }
+
+    /** Role di luar pengelola hanya melihat pengajuannya sendiri. */
+    public static function getEloquentQuery(): \Illuminate\Database\Eloquent\Builder
+    {
+        $query = static::branchScopedQuery();
+
+        return in_array(Access::roleOf(auth()->user()), [Role::Owner, Role::Manager, Role::Chef, Role::Inventory], true)
+            ? $query
+            : $query->where('purchase_requests.created_by', auth()->id());
+    }
+
+    public static function form(\Filament\Forms\Form $form): \Filament\Forms\Form
+    {
+        return $form->schema([
+            \Filament\Forms\Components\Select::make('branch_id')->label('Cabang')
+                ->options(fn () => Access::branchOptions(auth()->user()))->required()
+                ->visible(fn () => Access::isCentral(auth()->user())),
+            \Filament\Forms\Components\Repeater::make('items')->label('Bahan yang dibutuhkan')
+                ->schema([
+                    \Filament\Forms\Components\Select::make('ingredient_id')->label('Bahan')->searchable()->required()->live()
+                        ->options(fn () => \App\Models\Ingredient::where('is_active', true)->orderBy('name')->pluck('name', 'id')),
+                    \Filament\Forms\Components\TextInput::make('qty')->label('Jumlah')->numeric()->minValue(0.001)->required()
+                        ->suffix(fn (\Filament\Forms\Get $get) => $get('ingredient_id')
+                            ? \App\Models\Ingredient::with('baseUnit')->find($get('ingredient_id'))?->baseUnit?->symbol : null),
+                ])->columns(2)->defaultItems(0)->addActionLabel('Tambah bahan')->columnSpanFull(),
+            \Filament\Forms\Components\Textarea::make('notes')->label('Catatan atau barang lain')->rows(3)->maxLength(500)
+                ->helperText('Untuk barang yang tidak ada di daftar bahan, mis. gas, tisu, plastik.')->columnSpanFull(),
+            \Filament\Forms\Components\Toggle::make('submit_now')->label('Ajukan sekarang')->default(true)
+                ->helperText('Bila dimatikan, tersimpan sebagai draft.'),
+        ]);
     }
 
     private const LABELS = [
@@ -68,6 +103,7 @@ class PurchaseRequestResource extends Resource
                     ->formatStateUsing(fn ($state) => RecipeCostService::rupiah($state))->weight('bold'),
                 Infolists\Components\TextEntry::make('creator.name')->label('Dibuat oleh')->placeholder('-'),
                 Infolists\Components\TextEntry::make('approver.name')->label('Diputuskan oleh')->placeholder('-'),
+                Infolists\Components\TextEntry::make('notes')->label('Catatan')->placeholder('-')->columnSpanFull(),
             ])->columns(3),
             Infolists\Components\Section::make('Daftar Belanja')->schema([
                 Infolists\Components\RepeatableEntry::make('items')->label('')->schema([
@@ -109,6 +145,7 @@ class PurchaseRequestResource extends Resource
     {
         return [
             'index' => Pages\ListPurchaseRequests::route('/'),
+            'create' => Pages\CreatePurchaseRequest::route('/create'),
             'view' => Pages\ViewPurchaseRequest::route('/{record}'),
         ];
     }

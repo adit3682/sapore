@@ -82,7 +82,10 @@ final class Access
             return null;
         }
 
-        return $user->role instanceof Role ? $user->role : Role::tryFrom((string) $user->role);
+        $role = $user->role instanceof Role ? $user->role : Role::tryFrom((string) $user->role);
+
+        // Super Admin memegang semua hak Owner (cek peran lain di seluruh aplikasi tetap berlaku)
+        return $role === Role::SuperAdmin ? Role::Owner : $role;
     }
 
     public static function can(?User $user, string $module, string $ability): bool
@@ -120,6 +123,17 @@ final class Access
         }
 
         return -1;
+    }
+
+    /** Super Admin sungguhan (bukan Owner): satu-satunya yang boleh membuka pemantauan, backup, dan perbaikan. */
+    public static function isSuperAdmin(?User $user): bool
+    {
+        if (! $user || $user->is_active === false) {
+            return false;
+        }
+        $role = $user->role instanceof Role ? $user->role : Role::tryFrom((string) $user->role);
+
+        return $role === Role::SuperAdmin;
     }
 
     public static function isCentral(?User $user): bool

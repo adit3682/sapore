@@ -19,7 +19,7 @@ class PurchaseRequestService
         if (! $user) {
             return false;
         }
-        $role = $user->role instanceof Role ? $user->role : Role::tryFrom((string) $user->role);
+        $role = \App\Support\Access::roleOf($user);
 
         return in_array($role, [Role::Owner, Role::Manager], true);
     }

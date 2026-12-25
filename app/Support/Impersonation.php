@@ -51,11 +51,16 @@ final class Impersonation
             return false;
         }
 
+        if (Access::isSuperAdmin($target)) {
+            return false;
+        }
+
+        // Super Admin boleh masuk sebagai siapa pun (termasuk Owner); Owner hanya sebagai non-Owner
         return Access::roleOf($actor) === Role::Owner
             && $actor->is_active !== false
             && $target->is_active !== false
             && $target->id !== $actor->id
-            && Access::roleOf($target) !== Role::Owner;
+            && (Access::isSuperAdmin($actor) || Access::roleOf($target) !== Role::Owner);
     }
 
     public static function start(User $owner, User $target): void
@@ -71,6 +76,7 @@ final class Impersonation
             session()->put('password_hash_web', $target->getAuthPassword());
 
             LoginActivity::impersonated($owner, $target);
+            \App\Models\AuditLog::record('impersonate', ['target_id' => $target->id, 'target' => $target->email], $owner->id);
         } finally {
             self::$transitioning = false;
         }

@@ -32,6 +32,7 @@ class OwnerSwitchAccountWidget extends Widget
     {
         return [
             'all' => 'Semua Peran',
+            ...(Access::isSuperAdmin(auth()->user()) ? [Role::Owner->value => 'Owner'] : []),
             Role::Cashier->value => 'Kasir',
             Role::Chef->value => 'Chef',
             Role::Inventory->value => 'Inventory',
@@ -48,7 +49,8 @@ class OwnerSwitchAccountWidget extends Widget
             ->with(['branch', 'latestLoginLog'])
             ->where('is_active', true)
             ->where('id', '!=', auth()->id())
-            ->where('role', '!=', Role::Owner->value)
+            ->when(! Access::isSuperAdmin(auth()->user()), fn ($q) => $q->where('role', '!=', Role::Owner->value))
+            ->where('role', '!=', 'super_admin')
             ->when($this->roleFilter !== 'all', fn ($q) => $q->where('role', $this->roleFilter))
             ->when($needle !== '', function ($q) use ($needle) {
                 $q->where(function ($sub) use ($needle) {

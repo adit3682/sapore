@@ -15,4 +15,13 @@ return [
         'google_client_secret' => env('GOOGLE_CLIENT_SECRET'),
         'google_refresh_token' => env('GOOGLE_REFRESH_TOKEN'),
     ],
+
+    // Keamanan printer thermal jaringan (anti-SSRF): hanya IP privat LAN dan port raw printing.
+    'printer' => [
+        'allowed_ports' => array_values(array_filter(array_map(
+            'intval',
+            explode(',', (string) (env('SAPORE_PRINTER_PORTS') ?: implode(',', range(9100, 9109))))
+        ), fn (int $p) => $p >= 1 && $p <= 65535)),
+        'allow_cgnat' => (bool) env('SAPORE_PRINTER_ALLOW_CGNAT', false), // 100.64.0.0/10 (mis. Tailscale)
+    ],
 ];

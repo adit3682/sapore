@@ -27,7 +27,7 @@ class ViewOrder extends ViewRecord
         return [
             $this->receiptAction(),
             Actions\Action::make('kitchen')->label('Cetak ke Dapur')->icon('heroicon-o-fire')->color('gray')
-                ->visible(fn () => app(\App\Services\SettingsService::class)->kitchenEnabled() && $this->record->status !== OrderStatus::Void)
+                ->visible(fn () => app(\App\Services\SettingsService::class)->kitchenEnabled($this->record->branch_id) && $this->record->status !== OrderStatus::Void)
                 ->action(function () {
                     $jobs = app(\App\Services\PrintService::class)->kitchen($this->record, 'manual', auth()->user());
                     $jobs->isEmpty()

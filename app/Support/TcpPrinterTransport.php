@@ -9,9 +9,11 @@ class TcpPrinterTransport
 {
     public function send(string $host, int $port, string $bytes, int $timeout = 3): void
     {
+        $ip = PrinterAddressGuard::resolveAndAssertAllowed($host, $port);
+
         $errno = 0;
         $errstr = '';
-        $fp = @stream_socket_client("tcp://{$host}:{$port}", $errno, $errstr, $timeout);
+        $fp = @stream_socket_client("tcp://{$ip}:{$port}", $errno, $errstr, $timeout);
         if (! $fp) {
             throw new RuntimeException("Tidak bisa terhubung ke printer {$host}:{$port} ({$errstr}).");
         }

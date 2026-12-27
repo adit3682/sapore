@@ -51,6 +51,7 @@ class BusinessSettings extends Page
             'table_required' => $s->tableRequired(),
             'table_release' => $s->tableRelease(),
             'table_release_minutes' => $s->tableReleaseMinutes(),
+            'hours' => app(\App\Services\OperatingHours::class)->all(),
         ]);
     }
 
@@ -107,13 +108,21 @@ class BusinessSettings extends Page
                         ->helperText('0 = hanya manual (tombol Kosongkan). Mis. 90 = meja kosong lagi 90 menit setelah dibayar.')
                         ->visible(fn (\Filament\Forms\Get $get) => (bool) $get('table_management') && $get('table_release') !== 'on_payment'),
                 ]),
+            Forms\Components\Section::make('Jam operasional')
+                ->description('Hari operasional dimulai saat buka dan berakhir saat buka berikutnya, jadi order setelah tengah malam tetap masuk hari yang sama di Rekap Harian dan filter Riwayat Order. Biarkan 00:00 bila ingin hari kalender biasa.')
+                ->schema(collect(\App\Services\OperatingHours::DAYS)->map(fn ($label, $key) => Forms\Components\Grid::make(3)->schema([
+                    Forms\Components\Placeholder::make("lbl_{$key}")->label('')->content($label),
+                    Forms\Components\TimePicker::make("hours.{$key}.open")->label('Buka')->seconds(false)->format('H:i'),
+                    Forms\Components\TimePicker::make("hours.{$key}.close")->label('Tutup')->seconds(false)->format('H:i'),
+                ]))->values()->all()),
+
             Forms\Components\Section::make('Password hapus')
-                ->description('Dipakai kasir untuk menghapus order dan menu. Owner dan Manager tidak memerlukannya. Disimpan terenkripsi satu arah dan tidak bisa dilihat siapa pun.')
+                ->description('Dipakai kasir dan waiters untuk menghapus order dan menu. Owner dan Manager tidak memerlukannya. Disimpan terenkripsi satu arah dan tidak bisa dilihat siapa pun.')
                 ->schema([
                     Forms\Components\TextInput::make('delete_password')->label('Password hapus baru')
                         ->password()->revealable()->minLength(4)->maxLength(100)->autocomplete('new-password')
                         ->helperText(fn () => app(\App\Services\DeletionService::class)->isConfigured()
-                            ? 'Sudah diatur. Kosongkan bila tidak ingin mengubahnya.' : 'Belum diatur: kasir belum bisa menghapus.'),
+                            ? 'Sudah diatur. Kosongkan bila tidak ingin mengubahnya.' : 'Belum diatur: kasir dan waiters belum bisa menghapus.'),
                 ]),
 
             Forms\Components\Section::make('Struk')
@@ -145,6 +154,8 @@ class BusinessSettings extends Page
             'table_release' => ($d['table_release'] ?? 'manual') === 'on_payment' ? 'on_payment' : 'manual',
             'table_release_minutes' => (string) max(0, min(720, (int) ($d['table_release_minutes'] ?? $this->data['table_release_minutes'] ?? 0))),
         ]);
+
+        app(\App\Services\OperatingHours::class)->save($d['hours'] ?? []);
 
         if (filled($d['delete_password'] ?? null)) {
             app(\App\Services\DeletionService::class)->setPassword($d['delete_password']);

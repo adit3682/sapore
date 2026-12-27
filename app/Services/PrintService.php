@@ -35,11 +35,11 @@ class PrintService
     public function kitchen(Order $order, string $trigger, ?User $by = null): Collection
     {
         $s = app(SettingsService::class);
-        if (! $s->kitchenEnabled() || $order->status === OrderStatus::Void) {
+        if (! $s->kitchenEnabled($order->branch_id) || $order->status === OrderStatus::Void) {
             return collect();
         }
         $want = ['receipt' => 'with_receipt', 'order' => 'on_order'][$trigger] ?? null;
-        if ($want !== null && $s->kitchenTrigger() !== $want) {
+        if ($want !== null && $s->kitchenTrigger($order->branch_id) !== $want) {
             return collect();
         }
 
@@ -63,7 +63,7 @@ class PrintService
     public function kitchenAdditions(Order $order, array $before, ?User $by = null): Collection
     {
         $s = app(SettingsService::class);
-        if (! $s->kitchenEnabled() || $s->kitchenTrigger() !== 'on_order') {
+        if (! $s->kitchenEnabled($order->branch_id) || $s->kitchenTrigger($order->branch_id) !== 'on_order') {
             return collect();
         }
         $order->load(['items', 'branch', 'cashier']);
@@ -87,7 +87,7 @@ class PrintService
     public function kitchenReductions(Order $order, array $beforeItems, string $mode = 'waste', ?string $reason = null, ?User $by = null): Collection
     {
         $s = app(SettingsService::class);
-        if (! $s->kitchenEnabled() || $s->kitchenTrigger() !== 'on_order') {
+        if (! $s->kitchenEnabled($order->branch_id) || $s->kitchenTrigger($order->branch_id) !== 'on_order') {
             return collect();
         }
         $order->loadMissing(['items', 'branch', 'cashier']);
@@ -119,7 +119,7 @@ class PrintService
     public function kitchenCancellation(Order $order, string $mode = 'waste', ?string $reason = null, ?User $by = null): Collection
     {
         $s = app(SettingsService::class);
-        if (! $s->kitchenEnabled() || $s->kitchenTrigger() !== 'on_order') {
+        if (! $s->kitchenEnabled($order->branch_id) || $s->kitchenTrigger($order->branch_id) !== 'on_order') {
             return collect();
         }
         $order->loadMissing(['items', 'branch', 'cashier']);
@@ -188,6 +188,11 @@ class PrintService
 
             return $job;
         }
+        if ((int) $printer->branch_id !== (int) $job->branch_id) {
+            $job->update(['status' => 'failed', 'last_error' => 'Printer tidak sesuai dengan cabang pekerjaan cetak.']);
+
+            return $job;
+        }
 
         $job->update(['printer_id' => $printer->id, 'attempts' => $job->attempts + 1]);
         try {
@@ -229,7 +234,7 @@ class PrintService
         $stations = $this->tickets->stations($lines);
 
         $groups = [];
-        if ($s->kitchenMode() === 'split') {
+        if ($s->kitchenMode($order->branch_id) === 'split') {
             foreach (['food' => 'DAPUR', 'drink' => 'MINUMAN'] as $st => $title) {
                 if ($stations[$st]) {
                     $groups[] = ['role' => "kitchen_{$st}", 'title' => $title, 'lines' => $stations[$st]];
@@ -247,7 +252,7 @@ class PrintService
             $printer = $this->printerFor($order->branch_id, $g['role']);
             [$bytes, $plain] = $this->tickets->render(
                 $order, $g['title'], $g['lines'], $label,
-                EscPos::widthFor($printer?->paper ?? 80), $s->kitchenCopies(), $s->kitchenShowNotes(),
+                EscPos::widthFor($printer?->paper ?? 80), $s->kitchenCopies($order->branch_id), $s->kitchenShowNotes($order->branch_id),
             );
             $jobs->push($this->create($order->branch_id, $printer, $g['role'], $order->id, 'kitchen',
                 "{$g['title']} {$order->number}".($label ? " ({$label})" : ''), $plain, $bytes, $by, deferred: false));

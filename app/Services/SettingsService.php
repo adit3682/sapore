@@ -110,34 +110,84 @@ class SettingsService
         return $this->tablesEnabled() && $this->get('table_required') === '1';
     }
 
-    /** Cetak struk dapur aktif? (Pengaturan > Cetak Dapur). Bawaan: tidak. */
-    public function kitchenEnabled(): bool
+    private const KITCHEN_KEYS = ['kitchen_print', 'kitchen_mode', 'kitchen_trigger', 'kitchen_copies', 'kitchen_notes'];
+
+    /** Cetak struk dapur aktif? (Pengaturan > Cetak Dapur, mendukung override per cabang). Bawaan: tidak. */
+    public function kitchenEnabled(?int $branchId = null): bool
     {
-        return $this->get('kitchen_print') === '1';
+        return $this->kitchenValue('kitchen_print', $branchId) === '1';
     }
 
     /** combined = satu struk makanan + minuman; split = struk terpisah per stasiun (makanan / minuman). */
-    public function kitchenMode(): string
+    public function kitchenMode(?int $branchId = null): string
     {
-        return $this->get('kitchen_mode') === 'split' ? 'split' : 'combined';
+        return $this->kitchenValue('kitchen_mode', $branchId) === 'split' ? 'split' : 'combined';
     }
 
     /** with_receipt = ikut tercetak saat kasir mencetak struk; on_order = saat order dibuat/ditambah; manual = hanya lewat tombol. */
-    public function kitchenTrigger(): string
+    public function kitchenTrigger(?int $branchId = null): string
     {
-        $t = (string) $this->get('kitchen_trigger');
+        $t = (string) $this->kitchenValue('kitchen_trigger', $branchId);
 
         return in_array($t, ['with_receipt', 'on_order', 'manual'], true) ? $t : 'with_receipt';
     }
 
-    public function kitchenCopies(): int
+    public function kitchenCopies(?int $branchId = null): int
     {
-        return max(1, min(3, (int) ($this->get('kitchen_copies') ?: 1)));
+        return max(1, min(3, (int) ($this->kitchenValue('kitchen_copies', $branchId) ?: 1)));
     }
 
-    public function kitchenShowNotes(): bool
+    public function kitchenShowNotes(?int $branchId = null): bool
     {
-        return $this->get('kitchen_notes') !== '0'; // bawaan: tampil
+        return $this->kitchenValue('kitchen_notes', $branchId) !== '0'; // bawaan: tampil
+    }
+
+    public function hasKitchenOverride(int $branchId): bool
+    {
+        $all = $this->all();
+        foreach (self::KITCHEN_KEYS as $key) {
+            if (($all[$this->branchKitchenKey($branchId, $key)] ?? null) !== null && $all[$this->branchKitchenKey($branchId, $key)] !== '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param array<string, string|int|float|null> $values */
+    public function setBranchKitchen(int $branchId, array $values): void
+    {
+        $mapped = [];
+        foreach (self::KITCHEN_KEYS as $key) {
+            if (array_key_exists($key, $values)) {
+                $mapped[$this->branchKitchenKey($branchId, $key)] = $values[$key];
+            }
+        }
+        $this->setMany($mapped);
+    }
+
+    public function clearBranchKitchen(int $branchId): void
+    {
+        $keys = array_map(fn (string $key) => $this->branchKitchenKey($branchId, $key), self::KITCHEN_KEYS);
+        Setting::whereIn('key', $keys)->delete();
+        Cache::forget(self::CACHE_KEY);
+    }
+
+    private function kitchenValue(string $key, ?int $branchId): ?string
+    {
+        if ($branchId) {
+            $override = $this->get($this->branchKitchenKey($branchId, $key));
+            if ($override !== null) {
+                return $override;
+            }
+        }
+
+        return $this->get($key);
+    }
+
+    private function branchKitchenKey(int $branchId, string $key): string
+    {
+        return "branch.{$branchId}.{$key}";
     }
 
     private function rate(string $key, int $fallback, ?int $branchId): string

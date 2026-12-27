@@ -9,6 +9,8 @@ use App\Models\Printer;
 use App\Services\PrintService;
 use App\Support\Access;
 use App\Support\NumberInput;
+use App\Support\PrinterAddressGuard;
+use Closure;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Notifications\Notification;
@@ -35,18 +37,31 @@ class PrinterResource extends Resource
         return $form->schema([
             Forms\Components\Select::make('branch_id')->label('Cabang')->required()
                 ->options(fn () => Access::branchOptions(auth()->user()))
+                ->in(fn () => collect(Access::branchOptions(auth()->user()))->keys()->map(fn ($id) => (string) $id)->all())
                 ->default(fn () => Access::branchScope(auth()->user()))
                 ->disabled(fn () => Access::branchScope(auth()->user()) !== null)->dehydrated(),
             Forms\Components\TextInput::make('name')->label('Nama printer')->required()->maxLength(60)->placeholder('Printer Dapur'),
             Forms\Components\Select::make('role')->label('Peran')->required()->native(false)->options(Printer::ROLES)
                 ->helperText('Kasir: struk dan rekap. Dapur makanan/minuman dipakai bila struk dapur dipisah; gabungan bila satu printer untuk semuanya.'),
             Forms\Components\TextInput::make('host')->label('Alamat IP / host')->required()->maxLength(100)
-                ->placeholder('192.168.1.50')->rule('regex:/^[A-Za-z0-9.\-]+$/')
-                ->helperText('Printer harus berada di jaringan yang sama dengan server, dengan IP tetap (atur di router atau printer).'),
+                ->placeholder('192.168.1.50')
+                ->rule(fn () => function (string $attribute, mixed $value, Closure $fail): void {
+                    if ($error = PrinterAddressGuard::validateHostInput((string) $value)) {
+                        $fail($error);
+                    }
+                })
+                ->helperText('Hanya alamat IPv4 jaringan lokal (10.x, 172.16-31.x, 192.168.x) atau host LAN yang mengarah ke IP lokal.'),
             Forms\Components\TextInput::make('port')->label('Port')->required()->default('9100')
                 ->type('text')->extraInputAttributes(['inputmode' => 'numeric', 'autocomplete' => 'off'])
                 ->rule(NumberInput::rule(maxDecimals: 0, min: '1', max: '65535'))
-                ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 0)),
+                ->rule(fn () => function (string $attribute, mixed $value, Closure $fail): void {
+                    $raw = NumberInput::dehydrate($value, maxDecimals: 0);
+                    if ($raw !== null && is_numeric($raw) && ! PrinterAddressGuard::isAllowedPort((int) $raw)) {
+                        $fail('Port printer yang diizinkan: '.PrinterAddressGuard::allowedPortsLabel().'.');
+                    }
+                })
+                ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 0))
+                ->helperText(fn () => 'Port yang diizinkan: '.PrinterAddressGuard::allowedPortsLabel().'.'),
             Forms\Components\Select::make('paper')->label('Lebar kertas')->required()->native(false)
                 ->options([58 => '58 mm', 80 => '80 mm'])->default(80),
             Forms\Components\Toggle::make('is_active')->label('Aktif')->default(true),

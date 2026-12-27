@@ -6,6 +6,7 @@
         $cell = 'padding:5px 8px;border-bottom:1px solid #eee';
     @endphp
     <style>
+        .sp-void, .sp-void * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         @media print {
             body * { visibility: hidden !important; }
             .sp-recap, .sp-recap * { visibility: visible !important; }
@@ -69,6 +70,22 @@
                     @endforeach
                 </table>
             </x-filament::section>
+        @endif
+
+        @if ($r['window'])
+            <div style="font-size:12px;opacity:.7">Hari operasional {{ $r['window'] }}</div>
+        @endif
+
+        @if ($r['voids'])
+            <div class="sp-void" style="border:1px solid #e0b4ae;background:#fdf0ee;border-radius:10px;padding:10px 12px">
+                <div style="color:#b91c1c;font-weight:700;margin-bottom:6px">Nota void ({{ $r['voided'] }})</div>
+                @foreach ($r['voids'] as $v)
+                    <div style="color:#b91c1c;font-size:14px;padding:3px 0;border-bottom:1px solid #f0d2ce">
+                        <b>{{ $v['number'] }}</b> &middot; {{ $v['time'] }} &middot; {{ $v['where'] }} &middot; {{ $rp($v['total']) }}
+                        <div style="font-size:12px">{{ $v['by'] ? 'oleh '.$v['by'] : '' }}{{ $v['reason'] ? ' &mdash; '.$v['reason'] : '' }}</div>
+                    </div>
+                @endforeach
+            </div>
         @endif
 
         <div style="font-size:13px;opacity:.7">Order void hari itu: {{ $r['voided'] }} · Order belum dibayar saat ini: {{ $r['open'] }}</div>

@@ -240,12 +240,18 @@ class StationFlowTest extends TestCase
         $this->assertEquals(3, $byWaiter->fresh()->items->first()->qty);
     }
 
-    public function test_waiter_cannot_void(): void
+    public function test_waiter_is_like_a_cashier_except_for_payment(): void
     {
         $o = $this->order([$this->line($this->food, 1)], $this->waiter);
 
-        $this->expectException(RuntimeException::class);
+        $this->assertTrue(\App\Support\Access::can($this->waiter, 'orders', 'void'));
+        $this->assertTrue(\App\Support\Access::can($this->waiter, 'orders', 'delete'));
+        $this->assertTrue(\App\Support\Access::can($this->waiter, 'menus', 'delete'));
+        $this->assertFalse(\App\Support\Access::can($this->waiter, 'menus', 'update'));
+        $this->assertFalse($this->orders->canPay($this->waiter));
+
         $this->orders->void($o, null, $this->waiter);
+        $this->assertSame('void', $o->fresh()->status->value);
     }
 
     public function test_pos_page_for_waiter_has_no_payment_and_saves_order(): void

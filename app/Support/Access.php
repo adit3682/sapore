@@ -30,7 +30,7 @@ final class Access
             'users' => ['owner' => $crud, 'manager' => $crud], // manager dibatasi lagi oleh UserAdminService
             'master_data' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r, 'inventory' => $crud],
             'recipes' => ['owner' => $crud, 'manager' => $crud, 'chef' => $crud],
-            'menus' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r, 'cashier' => ['view', 'delete']], // kasir: hanya hapus (dengan password hapus)
+            'menus' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r, 'cashier' => ['view', 'delete'], 'waiter' => ['view', 'delete']], // kasir & waiters: hanya hapus (dengan password hapus)
             'production_plans' => [
                 'owner' => [...$crud, 'generate_pr'], 'manager' => [...$crud, 'generate_pr'],
                 'chef' => [...$crud, 'generate_pr'], 'inventory' => ['view', 'generate_pr'],
@@ -56,20 +56,20 @@ final class Access
             'print_jobs' => [ // Antrean Cetak: lihat dan kirim ulang yang gagal
                 'owner' => ['view', 'update'], 'manager' => ['view', 'update'], 'cashier' => ['view', 'update'], 'chef' => ['view'],
             ],
-            'recap' => ['owner' => ['view'], 'manager' => ['view'], 'cashier' => ['view']], // Rekap Harian
+            'recap' => ['owner' => ['view'], 'manager' => ['view'], 'cashier' => ['view'], 'waiter' => ['view']], // Rekap Harian
             'payment_accounts' => ['owner' => $crud, 'manager' => ['view', 'create', 'update'], 'cashier' => $r], // Rekening & QRIS
             'table_status' => [ // mengosongkan meja yang sudah dibayar
-                'owner' => ['view', 'update'], 'manager' => ['view', 'update'], 'cashier' => ['view', 'update'], 'chef' => ['view'], 'waiter' => ['view'],
+                'owner' => ['view', 'update'], 'manager' => ['view', 'update'], 'cashier' => ['view', 'update'], 'chef' => ['view'], 'waiter' => ['view', 'update'],
             ],
-            'tables' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r, 'cashier' => $r], // Manajemen Meja
+            'tables' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r, 'cashier' => $r, 'waiter' => $r], // Manajemen Meja
             'daily_stock' => [ // Stok Menu Harian: kuota porsi per hari
-                'owner' => $crud, 'manager' => $crud, 'chef' => ['view', 'create', 'update'], 'cashier' => $r,
+                'owner' => $crud, 'manager' => $crud, 'chef' => ['view', 'create', 'update'], 'cashier' => $r, 'waiter' => $r,
             ],
             'pos' => ['owner' => $cr, 'manager' => $cr, 'cashier' => $cr, 'waiter' => $cr],
             // Layar Dapur / Bar: melihat tiket stasiunnya dan mengubah statusnya
             'kitchen_screen' => ['owner' => ['view', 'update'], 'manager' => ['view', 'update'], 'kitchen' => ['view', 'update'], 'bar' => ['view', 'update']],
             'orders' => [
-                'owner' => ['view', 'void', 'refund', 'delete'], 'manager' => ['view', 'void', 'refund', 'delete'], 'cashier' => ['view', 'void', 'delete'],
+                'owner' => ['view', 'void', 'refund', 'delete'], 'manager' => ['view', 'void', 'refund', 'delete'], 'cashier' => ['view', 'void', 'delete'], 'waiter' => ['view', 'void', 'delete'],
             ],
             // Sampah: order dan menu yang dihapus. Memulihkan: Owner & Manager. Membuang permanen: Owner.
             'trash' => ['owner' => ['view', 'restore', 'purge'], 'manager' => ['view', 'restore']],

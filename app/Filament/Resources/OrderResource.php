@@ -147,6 +147,17 @@ class OrderResource extends Resource
                     ->color(fn ($state) => self::statusColor($state)),
             ])
             ->filters([
+                Tables\Filters\Filter::make('detail')->label('Rincian waktu')
+                    ->form([
+                        Forms\Components\DatePicker::make('day')->label('Hari operasional')
+                            ->helperText('Hari operasional dimulai saat buka (Pengaturan Usaha > Jam operasional).'),
+                        Forms\Components\Select::make('weekday')->label('Hari dalam pekan')
+                            ->options(\App\Support\OrderTimeFilter::WEEKDAYS)->placeholder('Semua hari'),
+                        Forms\Components\TimePicker::make('from')->label('Dari jam')->seconds(false),
+                        Forms\Components\TimePicker::make('until')->label('Sampai jam')->seconds(false),
+                    ])->columns(2)
+                    ->query(fn ($query, array $data) => \App\Support\OrderTimeFilter::apply($query, $data))
+                    ->indicateUsing(fn (array $data) => \App\Support\OrderTimeFilter::indicators($data)),
                 Tables\Filters\SelectFilter::make('status')->options(self::STATUS),
                 Tables\Filters\SelectFilter::make('period')->label('Waktu')
                     ->options([

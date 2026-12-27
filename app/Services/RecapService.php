@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Branch;
 use App\Models\DailyMenuStock;
+use App\Models\Order;
 use App\Support\EscPos;
 use Illuminate\Support\Facades\DB;
 
@@ -16,21 +17,37 @@ class RecapService
     /** @return array<string, mixed> */
     public function daily(int $branchId, string $date): array
     {
-        $paid = fn () => DB::table('orders')->whereNull('orders.deleted_at')->whereIn('status', ['paid', 'returned'])
-            ->where('branch_id', $branchId)->whereDate('paid_at', $date);
+        [$from, $to] = app(OperatingHours::class)->window($date);
+        $between = fn ($q, string $col) => $q->where($col, '>=', $from)->where($col, '<', $to);
+
+        $paid = fn () => $between(DB::table('orders')->whereNull('orders.deleted_at')->whereIn('status', ['paid', 'returned'])
+            ->where('branch_id', $branchId), 'paid_at');
 
         $sum = $paid()->selectRaw('COUNT(*) as c, COALESCE(SUM(subtotal),0) as subtotal, COALESCE(SUM(tax_amount),0) as tax, COALESCE(SUM(service_amount),0) as service, COALESCE(SUM(total),0) as total')->first();
         $byMethod = $paid()->selectRaw('payment_method as k, COUNT(*) as c, COALESCE(SUM(total),0) as total')->groupBy('payment_method')->get();
         $byType = $paid()->selectRaw('order_type as k, COUNT(*) as c, COALESCE(SUM(total),0) as total')->groupBy('order_type')->get();
 
-        $returns = fn () => DB::table('order_returns')->where('branch_id', $branchId)->whereDate('returned_at', $date);
+        $returns = fn () => $between(DB::table('order_returns')->where('branch_id', $branchId), 'returned_at');
         $ret = $returns()->selectRaw('COUNT(*) as c, COALESCE(SUM(total_refund),0) as total')->first();
         $retByMethod = $returns()->selectRaw('refund_method as k, COALESCE(SUM(total_refund),0) as total')->groupBy('refund_method')->pluck('total', 'k');
 
         $items = DB::table('order_items')->join('orders', 'orders.id', '=', 'order_items.order_id')->whereNull('orders.deleted_at')
-            ->whereIn('orders.status', ['paid', 'returned'])->where('orders.branch_id', $branchId)->whereDate('orders.paid_at', $date)
+            ->whereIn('orders.status', ['paid', 'returned'])->where('orders.branch_id', $branchId)->where('orders.paid_at', '>=', $from)->where('orders.paid_at', '<', $to)
             ->selectRaw('order_items.name as name, SUM(order_items.qty) as qty, SUM(order_items.line_total) as total')
             ->groupBy('order_items.name')->orderByDesc('qty')->orderBy('order_items.name')->limit(15)->get();
+
+        // nota void tetap tampil di rekap (merah), lengkap dengan siapa dan alasannya
+        $voids = Order::with('voidedBy')->where('branch_id', $branchId)->where('status', 'void')
+            ->whereRaw('COALESCE(voided_at, created_at) >= ? AND COALESCE(voided_at, created_at) < ?', [$from->toDateTimeString(), $to->toDateTimeString()])
+            ->orderByRaw('COALESCE(voided_at, created_at)')->get()
+            ->map(fn (Order $o) => [
+                'number' => $o->number,
+                'time' => ($o->voided_at ?? $o->created_at)->format('H:i'),
+                'total' => (float) $o->total,
+                'by' => $o->voidedBy?->name,
+                'reason' => $o->void_reason,
+                'where' => $o->table_label ?: (self::TYPE[$o->order_type] ?? ''),
+            ])->all();
 
         $cashSales = (float) ($byMethod->firstWhere('k', 'cash')->total ?? 0);
         $cashRefunds = (float) ($retByMethod['cash'] ?? 0);
@@ -51,7 +68,9 @@ class RecapService
             'by_type' => $byType->map(fn ($r) => ['label' => self::TYPE[$r->k] ?? (string) $r->k, 'count' => (int) $r->c, 'total' => (float) $r->total])->values()->all(),
             'cash_expected' => $cashSales - $cashRefunds, // tunai yang seharusnya ada di laci dari penjualan hari itu
             'items' => $items->map(fn ($r) => ['name' => $r->name, 'qty' => (float) $r->qty, 'total' => (float) $r->total])->all(),
-            'voided' => DB::table('orders')->whereNull('orders.deleted_at')->where('branch_id', $branchId)->where('status', 'void')->whereDate('created_at', $date)->count(),
+            'voided' => count($voids),
+            'voids' => $voids,
+            'window' => app(OperatingHours::class)->isDefault() ? null : $from->format('d/m H:i').' - '.$to->format('d/m H:i'),
             'open' => DB::table('orders')->whereNull('orders.deleted_at')->where('branch_id', $branchId)->where('status', 'open')->count(),
             'stock' => DailyMenuStock::with('menu')->where('branch_id', $branchId)->whereDate('stock_date', $date)->get()
                 ->map(fn ($s) => ['name' => $s->menu?->name ?? '-', 'quota' => $s->quota, 'sold' => $s->sold, 'left' => $s->remaining()])
@@ -72,6 +91,9 @@ class RecapService
             $center((string) $r['branch']);
         }
         $center(\Illuminate\Support\Carbon::parse($r['date'])->format('d/m/Y'));
+        if ($r['window']) {
+            $center('Hari operasional '.$r['window']);
+        }
         $e->rule();
         $e->lr('Order dibayar', (string) $r['orders']);
         $e->lr('Subtotal', $m($r['subtotal']));
@@ -106,6 +128,10 @@ class RecapService
         }
         $e->rule();
         $e->lr('Order void', (string) $r['voided']);
+        foreach ($r['voids'] as $v) {
+            $e->bold(true)->lr('VOID '.$v['number'], $m($v['total']))->bold(false);
+            $e->line('  '.$v['time'].($v['by'] ? ' oleh '.$v['by'] : '').($v['reason'] ? ' - '.$v['reason'] : ''));
+        }
         $e->lr('Belum dibayar', (string) $r['open']);
         $e->line('Dicetak '.now()->format('d/m/Y H:i'));
 

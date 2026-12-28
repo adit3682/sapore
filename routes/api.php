@@ -35,6 +35,11 @@ Route::prefix('v1')->group(function () {
             Route::post('orders/{uuid}/returns', [OrderController::class, 'refund']);
             Route::get('orders/{uuid}/receipt', [OrderController::class, 'receipt']);
             Route::post('orders/{uuid}/print-kitchen', [OrderController::class, 'printKitchen']);
+            Route::post('orders/{uuid}/delete', [OrderController::class, 'destroy']);
+            Route::post('menus/{id}/delete', [\App\Http\Controllers\Api\V1\MenuController::class, 'destroy']);
+            Route::get('kitchen/tickets', [\App\Http\Controllers\Api\V1\KitchenController::class, 'index']);
+            Route::post('kitchen/tickets/{id}/{action}', [\App\Http\Controllers\Api\V1\KitchenController::class, 'transition'])
+                ->whereNumber('id')->whereIn('action', \App\Services\KitchenBoardService::ACTIONS);
             Route::get('orders/{uuid}/returns/{returnUuid}/receipt', [OrderController::class, 'returnReceipt']);
         });
     });

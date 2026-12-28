@@ -52,6 +52,10 @@ class OrderResource extends JsonResource
             'void_mode' => $this->void_mode,
             'void_reason' => $this->void_reason,
             'voided_at' => $this->voided_at?->toIso8601String(),
+            // status tiket Dapur/Bar: waiters memantau "ready" untuk mengantar
+            'tickets' => $this->whenLoaded('tickets', fn () => $this->tickets->map(fn ($t) => [
+                'station' => $t->station, 'status' => $t->status, 'changes' => $t->changes,
+            ])->values()),
             'created_at' => $this->created_at?->toIso8601String(),
         ];
     }

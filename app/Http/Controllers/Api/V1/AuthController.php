@@ -82,6 +82,16 @@ class AuthController extends Controller
             'branch_id' => $user->branch_id,
             'branch' => $user->branch?->name,
             'must_change_password' => (bool) $user->must_change_password,
+            // kemampuan akun, supaya aplikasi menampilkan tombol yang sesuai
+            'abilities' => [
+                'pay' => app(\App\Services\OrderService::class)->canPay($user),
+                'void' => \App\Support\Access::can($user, 'orders', 'void'),
+                'delete_order' => \App\Support\Access::can($user, 'orders', 'delete'),
+                'delete_menu' => \App\Support\Access::can($user, 'menus', 'delete'),
+                'delete_needs_password' => app(\App\Services\DeletionService::class)->needsPassword($user),
+                'kitchen_screen' => \App\Support\Access::can($user, 'kitchen_screen', 'view'),
+                'kitchen_station' => \App\Services\KitchenBoardService::lockedStation($user), // food | drink | null (boleh memilih)
+            ],
         ];
     }
 }

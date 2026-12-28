@@ -21,7 +21,7 @@ class CatalogItemResource extends JsonResource
             'category' => $isMenu ? $this->category?->name : 'Paket',
             'price' => (string) $this->selling_price,
             'image_url' => $this->imageUrl(),
-            'is_active' => (bool) $this->is_active,
+            'is_active' => (bool) $this->is_active && ! ($this->deleted_at ?? null), // menu terhapus ikut disinkronkan sebagai nonaktif
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];
     }

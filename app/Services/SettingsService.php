@@ -45,6 +45,15 @@ class SettingsService
         }
     }
 
+    /** Pilihan cepat catatan item. Bisa diganti lewat pengaturan `item_note_presets` (dipisah koma). @return array<int, string> */
+    public function notePresets(): array
+    {
+        $raw = $this->get('item_note_presets');
+        $list = $raw ? array_filter(array_map('trim', explode(',', $raw))) : ['Panas', 'Dingin', 'Tanpa gula', 'Kurang manis', 'Pedas', 'Tidak pedas'];
+
+        return array_values($list);
+    }
+
     /** Pajak dalam persen (string, mis. "10" atau "11.5"). */
     public function taxRate(?int $branchId = null): string
     {

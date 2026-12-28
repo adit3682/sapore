@@ -24,11 +24,13 @@ class CatalogController extends Controller
         $since = $request->query('updated_since');
         $sinceAt = $since ? Carbon::parse($since) : null;
 
-        $menus = Menu::with('category')->when($sinceAt, fn ($q) => $q->where('updated_at', '>=', $sinceAt), fn ($q) => $q->where('is_active', true))->get();
+        $menus = Menu::with('category')->when($sinceAt, fn ($q) => $q->withTrashed())->when($sinceAt, fn ($q) => $q->where('updated_at', '>=', $sinceAt), fn ($q) => $q->where('is_active', true))->get();
         $packages = Package::when($sinceAt, fn ($q) => $q->where('updated_at', '>=', $sinceAt), fn ($q) => $q->where('is_active', true))->get();
 
         return response()->json([
             'server_time' => now()->toIso8601String(),
+            // pilihan cepat catatan item (mis. Panas/Dingin) untuk ditampilkan di layar pesanan
+            'note_presets' => app(\App\Services\SettingsService::class)->notePresets(),
             'data' => CatalogItemResource::collection($menus->concat($packages)->values()),
             // Sisa porsi hari ini (kunci "menu-ID"/"package-ID"); item tanpa batas tidak ada di sini. Selalu lengkap, bukan delta.
             'daily_stock' => (object) ($branchId ? app(DailyStockService::class)->catalogRemaining((int) $branchId, today()->toDateString()) : []),

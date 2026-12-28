@@ -27,9 +27,9 @@ class OrderController extends Controller
 
     public function index(OrderActionRequest $request): AnonymousResourceCollection
     {
-        $orders = Order::with(['items', 'returns.items'])
+        $orders = Order::with(['items', 'returns.items', 'tickets'])
+            ->when($request->query('kitchen_status'), fn ($q, $st) => $q->whereHas('tickets', fn ($t) => $t->where('status', $st)))
             ->when(Access::branchScope($request->user()) !== null, fn ($q) => $q->where('branch_id', Access::branchScope($request->user())))
-            ->when(Access::roleOf($request->user()) === \App\Enums\Role::Waiter, fn ($q) => $q->where('cashier_id', $request->user()->id))
             ->when($request->query('status'), fn ($q, $s) => $q->where('status', $s))
             ->when($request->query('date'), fn ($q, $d) => $q->whereDate('created_at', $d))
             ->latest('id')->limit(100)->get();
@@ -168,7 +168,7 @@ class OrderController extends Controller
      */
     public function printKitchen(OrderActionRequest $request, string $uuid, \App\Services\PrintService $print): JsonResponse
     {
-        if (! $this->orders->canPay($request->user())) {
+        if (! Access::can($request->user(), 'pos', 'create')) {
             return response()->json(['message' => 'Akun ini tidak boleh mencetak ke dapur.'], 403);
         }
         $order = $this->find($request, $uuid);
@@ -180,10 +180,23 @@ class OrderController extends Controller
         ]);
     }
 
+    /** Hapus order (masuk Sampah). `reason` wajib; `password` (password hapus) wajib untuk kasir/waiters. */
+    public function destroy(OrderActionRequest $request, string $uuid, \App\Services\DeletionService $deletion): JsonResponse
+    {
+        $data = $request->validate(['reason' => ['required', 'string', 'min:3', 'max:300'], 'password' => ['nullable', 'string', 'max:100']]);
+
+        try {
+            $deletion->deleteOrder($this->find($request, $uuid), $data['reason'], $request->user(), $data['password'] ?? null);
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['message' => 'Order dihapus. Bisa dipulihkan dari Sampah di web.']);
+    }
+
     private function find(Request $request, string $uuid): Order
     {
-        return Order::with(['items', 'returns.items'])->where('uuid', $uuid)
-            ->when(Access::roleOf($request->user()) === \App\Enums\Role::Waiter, fn ($q) => $q->where('cashier_id', $request->user()->id))
+        return Order::with(['items', 'returns.items', 'tickets'])->where('uuid', $uuid)
             ->when(Access::branchScope($request->user()) !== null, fn ($q) => $q->where('branch_id', Access::branchScope($request->user())))->firstOrFail();
     }
 

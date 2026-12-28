@@ -132,6 +132,7 @@ class OrderResource extends Resource
             ->modifyQueryUsing(fn ($query) => $query->with(['cashier', 'branch']))
             ->columns([
                 Tables\Columns\TextColumn::make('number')->label('No.')->searchable()->sortable(),
+                Tables\Columns\TextColumn::make('branch.name')->label('Cabang')->placeholder('-')->searchable()->sortable(),
                 Tables\Columns\TextColumn::make('created_at')->label('Waktu')->dateTime('d M Y H:i')->sortable(),
                 Tables\Columns\TextColumn::make('table_label')->label('Meja')->placeholder('-'),
                 Tables\Columns\TextColumn::make('customer_name')->label('Pemesan')->placeholder('-')->searchable(),
@@ -158,6 +159,9 @@ class OrderResource extends Resource
                     ])->columns(2)
                     ->query(fn ($query, array $data) => \App\Support\OrderTimeFilter::apply($query, $data))
                     ->indicateUsing(fn (array $data) => \App\Support\OrderTimeFilter::indicators($data)),
+                Tables\Filters\SelectFilter::make('branch_id')->label('Cabang')
+                    ->relationship('branch', 'name')
+                    ->visible(fn () => \App\Support\Access::branchScope(auth()->user()) === null),
                 Tables\Filters\SelectFilter::make('status')->options(self::STATUS),
                 Tables\Filters\SelectFilter::make('period')->label('Waktu')
                     ->options([

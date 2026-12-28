@@ -73,13 +73,6 @@ class IngredientResource extends Resource
                     ->prefix('Rp')
                     ->suffix(fn (Get $get) => self::perUnit($get('base_unit_id')))
                     ->helperText('Diperbarui otomatis oleh penerimaan barang. Isi manual untuk saldo awal.'),
-                Forms\Components\TextInput::make('last_cost')->label('Harga beli terakhir')->default(0)
-                    ->type('text')->extraInputAttributes(['inputmode' => 'decimal', 'autocomplete' => 'off'])
-                    ->formatStateUsing(fn ($state) => NumberInput::formatPlain($state))
-                    ->rule(NumberInput::rule(maxDecimals: 4, min: '0', max: '1000000000'))
-                    ->dehydrateStateUsing(fn ($state) => NumberInput::dehydrate($state, maxDecimals: 4) ?? '0')
-                    ->prefix('Rp')
-                    ->suffix(fn (Get $get) => self::perUnit($get('base_unit_id'))),
             ]),
             Forms\Components\Toggle::make('is_active')->label('Aktif')->default(true),
         ])->columns(2);
@@ -108,9 +101,7 @@ class IngredientResource extends Resource
                     ->formatStateUsing(fn ($state) => NumberInput::formatDisplay($state))
                     ->suffix(fn (Ingredient $r) => ' '.$r->baseUnit?->symbol),
                 Tables\Columns\TextColumn::make('avg_cost')->label('Harga (rata-rata)')
-                    ->formatStateUsing(fn ($state, Ingredient $r) => RecipeCostService::rupiah($state).' / '.$r->baseUnit?->symbol)
-                    ->description(fn (Ingredient $r) => bccomp((string) $r->last_cost, '0', 4) > 0
-                        ? 'Beli terakhir '.RecipeCostService::rupiah($r->last_cost).' / '.$r->baseUnit?->symbol : null),
+                    ->formatStateUsing(fn ($state, Ingredient $r) => RecipeCostService::rupiah($state).' / '.$r->baseUnit?->symbol),
                 Tables\Columns\IconColumn::make('is_active')->label('Aktif')->boolean(),
             ])
             ->filters([

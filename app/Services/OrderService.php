@@ -502,7 +502,7 @@ class OrderService
             return $order->load('items');
         });
 
-        rescue(fn () => app(PrintService::class)->kitchenCancellation($voided, $voidMode === 'restock' ? 'restock' : 'waste', $reason, $actor), report: true);
+        rescue(fn () => app(PrintService::class)->kitchenCancellation($voided, $voidMode, $reason, $actor), report: true);
 
         return $voided;
     }

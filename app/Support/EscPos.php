@@ -78,10 +78,8 @@ final class EscPos
         if ($rest === '') {
             return $this->line($indent);
         }
-        while ($rest !== '') {
-            $cut = strlen($rest) <= $room ? $rest : substr($rest, 0, $room);
-            $this->line($indent.$cut);
-            $rest = ltrim(substr($rest, strlen($cut)));
+        foreach (explode("\n", wordwrap($rest, $room, "\n", true)) as $part) {
+            $this->line($indent.$part);
         }
 
         return $this;
@@ -134,7 +132,10 @@ final class EscPos
     {
         $e = (new self($width))->init();
         foreach (explode("\n", $text) as $line) {
-            $bold = str_starts_with(ltrim($line), 'TOTAL');
+            $trimmed = ltrim($line);
+            $bold = str_starts_with($trimmed, 'TOTAL')
+                || str_starts_with($trimmed, 'Total bersih')
+                || str_starts_with($trimmed, 'VOID ');
             $e->bold($bold)->line($line)->bold(false);
         }
 

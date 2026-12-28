@@ -57,7 +57,7 @@ class KitchenTicketService
      * @param  array<int, array{qty: int, name: string, from: ?string}>  $lines
      * @return array{0: string, 1: string} [byte ESC/POS, pratinjau teks]
      */
-    public function render(Order $order, string $title, array $lines, ?string $label, int $width, int $copies = 1, bool $showNotes = true): array
+    public function render(Order $order, string $title, array $lines, ?string $label, int $width, int $copies = 1, bool $showNotes = true, ?string $ticketNote = null): array
     {
         $order->loadMissing('cashier');
         $e = (new EscPos($width))->init();
@@ -92,11 +92,14 @@ class KitchenTicketService
                 }
                 $group = $l['from'];
                 $e->bold(true)->size(1, 2)->wrap($l['qty'].'x '.$l['name'], $l['from'] !== null ? '  ' : '')->size(1, 1)->bold(false);
-                if (filled($l['note'] ?? null)) {
+                if ($showNotes && filled($l['note'] ?? null)) {
                     $e->bold(true)->wrap('   >> '.$l['note'])->bold(false);
                 }
             }
 
+            if (filled($ticketNote)) {
+                $e->rule()->bold(true)->wrap('Alasan: '.$ticketNote)->bold(false);
+            }
             if ($showNotes && filled($order->notes)) {
                 $e->rule()->bold(true)->wrap('Catatan: '.$order->notes)->bold(false);
             }

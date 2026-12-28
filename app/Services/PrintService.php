@@ -67,9 +67,15 @@ class PrintService
             return collect();
         }
         $order->load(['items', 'branch', 'cashier']);
+        $remaining = $before;
         $added = [];
         foreach ($order->items as $i) {
-            $diff = (float) $i->qty - ($before["{$i->item_type}:{$i->item_id}"] ?? 0.0);
+            $key = "{$i->item_type}:{$i->item_id}";
+            $qty = (float) $i->qty;
+            $prev = (float) ($remaining[$key] ?? 0.0);
+            $consumed = min($qty, $prev);
+            $remaining[$key] = max(0.0, $prev - $consumed);
+            $diff = $qty - $consumed;
             if ($diff > 0.0001) {
                 $added[] = ['type' => $i->item_type, 'id' => $i->item_id, 'name' => $i->name, 'qty' => $diff, 'notes' => $i->notes];
             }
@@ -108,7 +114,7 @@ class PrintService
         }
         $label = $mode === 'restock' ? 'BATAL (BELUM)' : 'BATAL (WASTE)';
 
-        return $this->enqueueKitchen($order, $reduced, $label, $by);
+        return $this->enqueueKitchen($order, $reduced, $label, $by, $reason);
     }
 
     /**
@@ -127,9 +133,14 @@ class PrintService
         if (! $lines) {
             return collect();
         }
-        $label = $mode === 'restock' ? 'BATAL ORDER' : 'BATAL WASTE';
+        $label = match ($mode) {
+            'restock' => 'BATAL ORDER',
+            'partial' => 'BATAL SEBAGIAN',
+            default => 'BATAL WASTE',
+        };
+        $ticketNote = $s->kitchenShowNotes($order->branch_id) ? null : $reason;
 
-        return $this->enqueueKitchen($order, $lines, $label, $by);
+        return $this->enqueueKitchen($order, $lines, $label, $by, $ticketNote);
     }
 
     /** Struk kasir (order/retur) ke printer peran "Kasir". Null bila cabang belum punya printer kasir aktif. */
@@ -182,7 +193,10 @@ class PrintService
         if ($job->status === 'done') {
             return $job;
         }
-        $printer = $job->printer ?? ($job->role ? $this->printerFor($job->branch_id, $job->role) : null);
+        $printer = $job->printer;
+        if ((! $printer || ! $printer->is_active) && $job->role) {
+            $printer = $this->printerFor($job->branch_id, $job->role) ?? $printer;
+        }
         if (! $printer || ! $printer->is_active) {
             $job->update(['status' => 'failed', 'last_error' => 'Belum ada printer aktif untuk peran ini.']);
 
@@ -208,12 +222,7 @@ class PrintService
     /** Pilih printer aktif untuk peran; peran dapur punya cadangan (mis. makanan -> gabungan). */
     public function printerFor(int $branchId, string $role): ?Printer
     {
-        $prefs = match ($role) {
-            'kitchen_food' => ['kitchen_food', 'kitchen_all'],
-            'kitchen_drink' => ['kitchen_drink', 'kitchen_all'],
-            'kitchen_all' => ['kitchen_all', 'kitchen_food', 'kitchen_drink'],
-            default => [$role],
-        };
+        $prefs = $this->printerPrefs($role);
         $all = Printer::where('branch_id', $branchId)->where('is_active', true)->whereIn('role', $prefs)->orderBy('id')->get();
         foreach ($prefs as $r) {
             if ($p = $all->firstWhere('role', $r)) {
@@ -224,11 +233,38 @@ class PrintService
         return null;
     }
 
+    /** @return string[] */
+    private function printerPrefs(string $role): array
+    {
+        return match ($role) {
+            'kitchen_food' => ['kitchen_food', 'kitchen_all'],
+            'kitchen_drink' => ['kitchen_drink', 'kitchen_all'],
+            'kitchen_all' => ['kitchen_all', 'kitchen_food', 'kitchen_drink'],
+            default => [$role],
+        };
+    }
+
+    private function paperFor(int $branchId, string $role, ?Printer $active): int
+    {
+        if ($active) {
+            return (int) $active->paper;
+        }
+        $prefs = $this->printerPrefs($role);
+        $all = Printer::where('branch_id', $branchId)->whereIn('role', $prefs)->orderBy('id')->get();
+        foreach ($prefs as $r) {
+            if ($p = $all->firstWhere('role', $r)) {
+                return (int) $p->paper;
+            }
+        }
+
+        return app(SettingsService::class)->receipt()['paper'];
+    }
+
     /**
      * @param  array<int, array{type: string, id: int|string, name: string, qty: int|float|string}>  $lines
      * @return Collection<int, PrintJob>
      */
-    private function enqueueKitchen(Order $order, array $lines, ?string $label, ?User $by): Collection
+    private function enqueueKitchen(Order $order, array $lines, ?string $label, ?User $by, ?string $ticketNote = null): Collection
     {
         $s = app(SettingsService::class);
         $stations = $this->tickets->stations($lines);
@@ -241,7 +277,16 @@ class PrintService
                 }
             }
         } else {
-            $all = array_merge($stations['food'], $stations['drink']);
+            $buckets = [];
+            foreach (array_merge($stations['food'], $stations['drink']) as $item) {
+                if ($item['from'] === null) {
+                    $buckets[] = [$item];
+                    continue;
+                }
+                $key = 'pkg:'.$item['from']."\0".($item['note'] ?? '');
+                $buckets[$key][] = $item;
+            }
+            $all = $buckets ? array_merge(...array_values($buckets)) : [];
             if ($all) {
                 $groups[] = ['role' => 'kitchen_all', 'title' => 'DAPUR', 'lines' => $all];
             }
@@ -250,9 +295,11 @@ class PrintService
         $jobs = collect();
         foreach ($groups as $g) {
             $printer = $this->printerFor($order->branch_id, $g['role']);
+            $paper = $this->paperFor($order->branch_id, $g['role'], $printer);
             [$bytes, $plain] = $this->tickets->render(
                 $order, $g['title'], $g['lines'], $label,
-                EscPos::widthFor($printer?->paper ?? 80), $s->kitchenCopies($order->branch_id), $s->kitchenShowNotes($order->branch_id),
+                EscPos::widthFor($paper), $s->kitchenCopies($order->branch_id), $s->kitchenShowNotes($order->branch_id),
+                $ticketNote,
             );
             $jobs->push($this->create($order->branch_id, $printer, $g['role'], $order->id, 'kitchen',
                 "{$g['title']} {$order->number}".($label ? " ({$label})" : ''), $plain, $bytes, $by, deferred: false));

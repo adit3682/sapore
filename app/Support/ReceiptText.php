@@ -29,7 +29,7 @@ final class ReceiptText
             $e->lr('Order', (string) $d['order_number']);
         }
         $e->lr('Tanggal', (string) $d['date']);
-        foreach (['cashier' => 'Kasir', 'table' => 'Meja', 'order_type' => 'Tipe'] as $k => $label) {
+        foreach (['cashier' => 'Kasir', 'customer_name' => 'Pemesan', 'table' => 'Meja', 'order_type' => 'Tipe'] as $k => $label) {
             if (! empty($d[$k])) {
                 $e->lr($label, (string) $d[$k]);
             }

@@ -117,20 +117,32 @@ class RecapService
         if ($r['items']) {
             $e->rule()->line('Menu terjual (15 teratas)');
             foreach ($r['items'] as $x) {
-                $e->lr($q($x['qty']).'x '.$x['name'], $m($x['total']));
+                $label = $q($x['qty']).'x '.$x['name'];
+                $val = $m($x['total']);
+                if (strlen(EscPos::ascii($label)) + 1 + strlen(EscPos::ascii($val)) > $width) {
+                    $e->wrap($label)->lr('', $val);
+                } else {
+                    $e->lr($label, $val);
+                }
             }
         }
         if ($r['stock']) {
             $e->rule()->line('Stok menu harian (terpesan/kuota)');
             foreach ($r['stock'] as $x) {
-                $e->lr($x['name'], "{$x['sold']}/{$x['quota']} sisa {$x['left']}");
+                $label = (string) $x['name'];
+                $val = "{$x['sold']}/{$x['quota']} sisa {$x['left']}";
+                if (strlen(EscPos::ascii($label)) + 1 + strlen(EscPos::ascii($val)) > $width) {
+                    $e->wrap($label)->lr('', $val);
+                } else {
+                    $e->lr($label, $val);
+                }
             }
         }
         $e->rule();
         $e->lr('Order void', (string) $r['voided']);
         foreach ($r['voids'] as $v) {
             $e->bold(true)->lr('VOID '.$v['number'], $m($v['total']))->bold(false);
-            $e->line('  '.$v['time'].($v['by'] ? ' oleh '.$v['by'] : '').($v['reason'] ? ' - '.$v['reason'] : ''));
+            $e->wrap($v['time'].($v['by'] ? ' oleh '.$v['by'] : '').($v['reason'] ? ' - '.$v['reason'] : ''), '  ');
         }
         $e->lr('Belum dibayar', (string) $r['open']);
         $e->line('Dicetak '.now()->format('d/m/Y H:i'));

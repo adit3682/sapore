@@ -106,7 +106,7 @@ class ReceiptPage extends Page
             return;
         }
         if ($record instanceof Order) {
-            $print->kitchen($record, 'receipt', auth()->user());
+            rescue(fn () => $print->kitchen($record, 'receipt', auth()->user()), report: true);
         }
         \Filament\Notifications\Notification::make()->success()->title('Struk dikirim ke printer kasir')
             ->body('Status pencetakan bisa dilihat di Penjualan > Antrean Cetak.')->send();

@@ -18,6 +18,8 @@ class OrderResource extends JsonResource
             'table_label' => $this->table_label,
             'customer_name' => $this->customer_name,
             'dining_table_id' => $this->dining_table_id,
+            // false = hanya bisa dibayar (aturan waiters <-> kasir, sama dengan Kasir web)
+            'can_edit' => app(\App\Services\OrderService::class)->canEdit($this->resource->loadMissing('cashier'), $request->user()),
             'items' => $this->items->map(fn ($i) => [
                 'order_item_id' => $i->id, // dipakai klien untuk retur
                 'returned_qty' => $this->returnedQty($i->id),

@@ -77,9 +77,9 @@ class UnitConversionTest extends TestCase
         $kg = Unit::where('symbol', 'kg')->firstOrFail();
 
         Livewire::test(ManageIngredients::class)
-            ->callAction('create', ['code' => 'BB-900', 'name' => 'Tes bahan', 'base_unit_id' => $kg->id, 'avg_cost' => 45000, 'last_cost' => 47000, 'min_stock' => 0])
+            ->callAction('create', ['code' => 'BB-900', 'name' => 'Tes bahan', 'base_unit_id' => $kg->id, 'avg_cost' => 45000, 'min_stock' => 0])
             ->assertHasNoActionErrors();
 
-        $this->assertDatabaseHas('ingredients', ['code' => 'BB-900', 'base_unit_id' => $kg->id, 'avg_cost' => 45000, 'last_cost' => 47000]);
+        $this->assertDatabaseHas('ingredients', ['code' => 'BB-900', 'base_unit_id' => $kg->id, 'avg_cost' => 45000, 'last_cost' => 0]);
     }
 }

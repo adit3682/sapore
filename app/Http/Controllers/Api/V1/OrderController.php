@@ -27,7 +27,7 @@ class OrderController extends Controller
 
     public function index(OrderActionRequest $request): AnonymousResourceCollection
     {
-        $orders = Order::with(['items', 'returns.items', 'tickets'])
+        $orders = Order::with(['items', 'returns.items', 'tickets', 'cashier'])
             ->when($request->query('kitchen_status'), fn ($q, $st) => $q->whereHas('tickets', fn ($t) => $t->where('status', $st)))
             ->when(Access::branchScope($request->user()) !== null, fn ($q) => $q->where('branch_id', Access::branchScope($request->user())))
             ->when($request->query('status'), fn ($q, $s) => $q->where('status', $s))

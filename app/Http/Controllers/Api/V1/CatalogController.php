@@ -29,6 +29,9 @@ class CatalogController extends Controller
 
         return response()->json([
             'server_time' => now()->toIso8601String(),
+            // tarif cabang, supaya aplikasi menampilkan total seperti halaman Kasir web
+            'tax_rate' => (string) app(\App\Services\SettingsService::class)->taxRate($branchId),
+            'service_rate' => (string) app(\App\Services\SettingsService::class)->serviceRate($branchId),
             // pilihan cepat catatan item (mis. Panas/Dingin) untuk ditampilkan di layar pesanan
             'note_presets' => app(\App\Services\SettingsService::class)->notePresets(),
             'data' => CatalogItemResource::collection($menus->concat($packages)->values()),

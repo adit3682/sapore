@@ -2,12 +2,13 @@
 
 namespace App\Support;
 
+use App\Models\Branch;
 use App\Services\OperatingHours;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
-/** Filter waktu rinci: hari operasional, hari dalam pekan, dan rentang jam (boleh melewati tengah malam). */
+/** Filter waktu rinci: hari operasional per cabang, hari dalam pekan, dan rentang jam (boleh melewati tengah malam). */
 class OrderTimeFilter
 {
     public const WEEKDAYS = [1 => 'Senin', 2 => 'Selasa', 3 => 'Rabu', 4 => 'Kamis', 5 => 'Jumat', 6 => 'Sabtu', 7 => 'Minggu'];
@@ -25,11 +26,34 @@ class OrderTimeFilter
                 if ($end->lessThanOrEqualTo($start)) {
                     $end->addDay(); // melewati tengah malam
                 }
-            } else {
-                [$start, $end] = app(OperatingHours::class)->window($data['day']);
+
+                return $query->where($column, '>=', $start)->where($column, '<', $end);
             }
 
-            return $query->where($column, '>=', $start)->where($column, '<', $end);
+            $hours = app(OperatingHours::class);
+            $scope = Access::branchScope(auth()->user());
+            if ($scope !== null && $scope > 0) {
+                [$start, $end] = $hours->window($data['day'], $scope);
+
+                return $query->where($column, '>=', $start)->where($column, '<', $end);
+            }
+
+            $branches = Branch::query()->pluck('id');
+            if ($branches->isEmpty()) {
+                [$start, $end] = $hours->window($data['day']);
+
+                return $query->where($column, '>=', $start)->where($column, '<', $end);
+            }
+
+            $branchCol = $query->qualifyColumn('branch_id');
+            $timeCol = $query->qualifyColumn($column);
+
+            return $query->where(function (Builder $outer) use ($branches, $hours, $data, $branchCol, $timeCol) {
+                foreach ($branches as $bid) {
+                    [$start, $end] = $hours->window($data['day'], (int) $bid);
+                    $outer->orWhere(fn (Builder $q) => $q->where($branchCol, $bid)->where($timeCol, '>=', $start)->where($timeCol, '<', $end));
+                }
+            });
         }
 
         if (filled($data['weekday'] ?? null)) {

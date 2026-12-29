@@ -26,6 +26,7 @@ final class Access
         return [
             'branches' => ['owner' => $crud],
             'settings' => ['owner' => ['view', 'update']], // Pengaturan Usaha: tarif umum, target food cost, struk
+        'operating_hours' => ['manager' => ['view', 'update']], // Jam Operasional per cabang (hanya Manager)
             'login_logs' => ['owner' => ['view']], // Log Login: login terakhir dan percobaan gagal semua user
             'users' => ['owner' => $crud, 'manager' => $crud], // manager dibatasi lagi oleh UserAdminService
             'master_data' => ['owner' => $crud, 'manager' => $crud, 'chef' => $r, 'inventory' => $crud],

@@ -151,7 +151,7 @@ class OrderResource extends Resource
                 Tables\Filters\Filter::make('detail')->label('Rincian waktu')
                     ->form([
                         Forms\Components\DatePicker::make('day')->label('Hari operasional')
-                            ->helperText('Hari operasional dimulai saat buka (Pengaturan Usaha > Jam operasional).'),
+                            ->helperText('Hari operasional mengikuti jam buka tiap cabang (diatur Manager di Pengaturan > Jam Operasional).'),
                         Forms\Components\Select::make('weekday')->label('Hari dalam pekan')
                             ->options(\App\Support\OrderTimeFilter::WEEKDAYS)->placeholder('Semua hari'),
                         Forms\Components\TimePicker::make('from')->label('Dari jam')->seconds(false),

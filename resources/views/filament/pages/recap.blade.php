@@ -18,6 +18,7 @@
         <input type="date" wire:model.live="date" max="{{ today()->toDateString() }}" style="border:1px solid #d9d2c7;border-radius:8px;padding:6px 10px">
         @if ($this->branchChoices())
             <select wire:model.live="branchId" style="border:1px solid #d9d2c7;border-radius:8px;padding:6px 10px">
+                <option value="all">Semua cabang</option>
                 @foreach ($this->branchChoices() as $id => $name)
                     <option value="{{ $id }}">{{ $name }}</option>
                 @endforeach
@@ -27,7 +28,7 @@
         <x-filament::button color="gray" icon="heroicon-o-signal" wire:click="printToPrinter">Cetak ke printer kasir</x-filament::button>
     </div>
 
-    <div class="sp-recap" style="display:grid;gap:14px;max-width:52rem">
+    <div class="sp-recap" style="display:grid;gap:14px;max-width:56rem">
         <x-filament::section :heading="'Rekap '.\Illuminate\Support\Carbon::parse($r['date'])->format('d/m/Y').($r['branch'] ? ' · '.$r['branch'] : '')">
             <table style="width:100%;font-size:14px;border-collapse:collapse">
                 <tr><td style="{{ $cell }}">Order dibayar</td><td style="{{ $cell }};text-align:right">{{ $r['orders'] }}</td></tr>
@@ -39,6 +40,34 @@
                 <tr><td style="{{ $cell }};font-size:16px"><b>TOTAL BERSIH</b></td><td style="{{ $cell }};text-align:right;font-size:16px"><b>{{ $rp($r['net']) }}</b></td></tr>
             </table>
         </x-filament::section>
+
+        @if (! empty($r['is_all']) && ! empty($r['branches']))
+            <x-filament::section heading="Ringkasan per cabang">
+                <table style="width:100%;font-size:13px;border-collapse:collapse">
+                    <tr>
+                        <th style="{{ $cell }};text-align:left">Cabang</th>
+                        <th style="{{ $cell }};text-align:left">Hari operasional</th>
+                        <th style="{{ $cell }};text-align:right">Order</th>
+                        <th style="{{ $cell }};text-align:right">Void</th>
+                        <th style="{{ $cell }};text-align:right">Total bersih</th>
+                    </tr>
+                    @foreach ($r['branches'] as $b)
+                        <tr>
+                            <td style="{{ $cell }}">
+                                <b>{{ $b['name'] }}</b>
+                                @if (! empty($b['last_change']))
+                                    <div style="font-size:11px;color:#92400e">Diubah {{ $b['last_change']['at'] }} oleh {{ $b['last_change']['by'] }}</div>
+                                @endif
+                            </td>
+                            <td style="{{ $cell }}">{{ $b['window'] }}</td>
+                            <td style="{{ $cell }};text-align:right">{{ $b['orders'] }}</td>
+                            <td style="{{ $cell }};text-align:right">{{ $b['voided'] }}</td>
+                            <td style="{{ $cell }};text-align:right"><b>{{ $rp($b['net']) }}</b></td>
+                        </tr>
+                    @endforeach
+                </table>
+            </x-filament::section>
+        @endif
 
         <x-filament::section heading="Metode bayar dan tipe pesanan">
             <table style="width:100%;font-size:14px;border-collapse:collapse">
@@ -76,12 +105,16 @@
             <div style="font-size:12px;opacity:.7">Hari operasional {{ $r['window'] }}</div>
         @endif
 
+        @if (! empty($r['last_change']))
+            <div style="font-size:12px;color:#92400e">Jam operasional terakhir diubah {{ $r['last_change']['at'] }} oleh {{ $r['last_change']['by'] }} ({{ $r['last_change']['changes'] }})</div>
+        @endif
+
         @if ($r['voids'])
             <div class="sp-void" style="border:1px solid #e0b4ae;background:#fdf0ee;border-radius:10px;padding:10px 12px">
                 <div style="color:#b91c1c;font-weight:700;margin-bottom:6px">Nota void ({{ $r['voided'] }})</div>
                 @foreach ($r['voids'] as $v)
                     <div style="color:#b91c1c;font-size:14px;padding:3px 0;border-bottom:1px solid #f0d2ce">
-                        <b>{{ $v['number'] }}</b> &middot; {{ $v['time'] }} &middot; {{ $v['where'] }} &middot; {{ $rp($v['total']) }}
+                        @if (! empty($v['branch']))<b>{{ $v['branch'] }}</b> &middot; @endif<b>{{ $v['number'] }}</b> &middot; {{ $v['time'] }} &middot; {{ $v['where'] }} &middot; {{ $rp($v['total']) }}
                         <div style="font-size:12px">{{ $v['by'] ? 'oleh '.$v['by'] : '' }}{{ $v['reason'] ? ' &mdash; '.$v['reason'] : '' }}</div>
                     </div>
                 @endforeach

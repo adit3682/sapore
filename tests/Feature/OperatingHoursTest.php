@@ -151,13 +151,102 @@ class OperatingHoursTest extends TestCase
             ->assertCanSeeTableRecords(collect([$monEvening]))->assertCanNotSeeTableRecords(collect([$monNoon]));
     }
 
-    public function test_owner_saves_operating_hours_in_business_settings(): void
+    private function makeBranchB(): array
+    {
+        $branchB = \App\Models\Branch::create(['name' => 'Cabang B', 'is_active' => true]);
+        $cashierB = User::create([
+            'name' => 'Kasir B', 'email' => 'kasirb@sapore.test', 'password' => bcrypt('password'), 'role' => 'cashier',
+            'branch_id' => $branchB->id, 'is_active' => true, 'must_change_password' => false,
+        ]);
+        foreach (\App\Models\Stock::where('branch_id', $this->cashier->branch_id)->get() as $st) {
+            \App\Models\Stock::updateOrCreate(
+                ['ingredient_id' => $st->ingredient_id, 'branch_id' => $branchB->id],
+                ['quantity' => $st->quantity]
+            );
+        }
+
+        return [$branchB, $cashierB];
+    }
+
+    private function orderFor(User $actor, string $createdAt, bool $paid = false): Order
+    {
+        $o = $this->orders->create(['uuid' => (string) Str::uuid()], [['type' => 'menu', 'id' => $this->menu->id, 'qty' => 1]], $actor);
+        if ($paid) {
+            $o = $this->orders->pay($o, 'qris', null, $actor->id);
+        }
+        Order::whereKey($o->id)->update(['created_at' => $createdAt] + ($paid ? ['paid_at' => $createdAt] : []));
+
+        return $o->fresh();
+    }
+
+    public function test_only_manager_can_access_and_save_own_branch_operating_hours(): void
+    {
+        $manager = User::where('email', 'manager@sapore.test')->firstOrFail();
+
+        $this->actingAs($this->owner);
+        $this->assertFalse(\App\Filament\Pages\OperatingHoursPage::canAccess());
+        $this->actingAs($this->cashier);
+        $this->assertFalse(\App\Filament\Pages\OperatingHoursPage::canAccess());
+        $this->actingAs($this->waiter);
+        $this->assertFalse(\App\Filament\Pages\OperatingHoursPage::canAccess());
+
+        $this->actingAs($manager);
+        $this->assertTrue(\App\Filament\Pages\OperatingHoursPage::canAccess());
+
+        Livewire::actingAs($manager)->test(\App\Filament\Pages\OperatingHoursPage::class)
+            ->set('data.hours.mon.open', '09:30')
+            ->set('data.hours.mon.close', '22:00')
+            ->call('save');
+
+        $this->assertSame('09:30', $this->hours->all($manager->branch_id)['mon']['open']);
+        $this->assertSame('00:00', $this->hours->all()['mon']['open']); // global tidak ikut berubah
+        $history = $this->hours->history($manager->branch_id);
+        $this->assertNotEmpty($history);
+        $this->assertSame($manager->name, $history[0]['by']);
+    }
+
+    public function test_business_settings_no_longer_edits_operating_hours(): void
     {
         Livewire::actingAs($this->owner)->test(BusinessSettings::class)
             ->set('data.hours.mon.open', '09:30')->set('data.hours.mon.close', '22:00')->call('save');
 
-        $this->assertSame('09:30', $this->hours->all()['mon']['open']);
-        $this->assertSame('00:00', $this->hours->all()['tue']['open']);
+        $this->assertSame('00:00', $this->hours->all()['mon']['open']);
+    }
+
+    public function test_owner_all_branches_recap_and_order_filter_use_each_branch_hours(): void
+    {
+        $branchA = $this->cashier->branch_id;
+        [$branchB, $cashierB] = $this->makeBranchB();
+
+        $this->hours->save(['mon' => ['open' => '10:00', 'close' => '23:00'], 'tue' => ['open' => '10:00', 'close' => '23:00']], $branchA);
+        $this->hours->save(['mon' => ['open' => '08:00', 'close' => '22:00'], 'tue' => ['open' => '08:00', 'close' => '22:00']], $branchB->id);
+
+        $a1 = $this->orderFor($this->cashier, '2027-01-04 12:00:00', true);
+        $a2 = $this->orderFor($this->cashier, '2027-01-05 09:00:00', true); // masih Senin di Cabang A (buka 10:00)
+        $b1 = $this->orderFor($cashierB, '2027-01-04 12:00:00', true);
+        $b2 = $this->orderFor($cashierB, '2027-01-05 09:00:00', true);      // sudah Selasa di Cabang B (buka 08:00)
+
+        $recap = app(RecapService::class);
+        $this->assertSame(2, $recap->daily($branchA, '2027-01-04')['orders']);
+        $this->assertSame(1, $recap->daily($branchB->id, '2027-01-04')['orders']);
+        $this->assertSame(1, $recap->daily($branchB->id, '2027-01-05')['orders']);
+
+        $all = $recap->allBranches('2027-01-04', [$branchA, $branchB->id]);
+        $this->assertTrue($all['is_all']);
+        $this->assertSame(3, $all['orders']);
+        $this->assertCount(2, $all['branches']);
+
+        Livewire::actingAs($this->owner)->test(RecapPage::class)
+            ->set('date', '2027-01-04')
+            ->set('branchId', 'all')
+            ->assertSee('Semua cabang')
+            ->assertSee('Ringkasan per cabang')
+            ->assertSee('Cabang B');
+
+        Livewire::actingAs($this->owner)->test(ListOrders::class)
+            ->filterTable('detail', ['day' => '2027-01-04'])
+            ->assertCanSeeTableRecords(collect([$a1, $a2, $b1]))
+            ->assertCanNotSeeTableRecords(collect([$b2]));
     }
 
     public function test_waiter_can_delete_an_unpaid_order_with_the_password(): void

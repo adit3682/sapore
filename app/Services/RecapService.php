@@ -8,7 +8,7 @@ use App\Models\Order;
 use App\Support\EscPos;
 use Illuminate\Support\Facades\DB;
 
-/** Rekap harian satu cabang (penjualan, metode bayar, retur, menu terjual, stok menu harian) untuk layar dan cetak. */
+/** Rekap harian satu cabang maupun gabungan semua cabang (masing-masing tetap ikut jam operasional cabangnya). */
 class RecapService
 {
     private const METHOD = ['cash' => 'Tunai', 'qris' => 'QRIS', 'card' => 'Kartu', 'transfer' => 'Transfer'];
@@ -17,7 +17,8 @@ class RecapService
     /** @return array<string, mixed> */
     public function daily(int $branchId, string $date): array
     {
-        [$from, $to] = app(OperatingHours::class)->window($date);
+        $hours = app(OperatingHours::class);
+        [$from, $to] = $hours->window($date, $branchId);
         $between = fn ($q, string $col) => $q->where($col, '>=', $from)->where($col, '<', $to);
 
         $paid = fn () => $between(DB::table('orders')->whereNull('orders.deleted_at')->whereIn('status', ['paid', 'returned'])
@@ -52,10 +53,14 @@ class RecapService
         $cashSales = (float) ($byMethod->firstWhere('k', 'cash')->total ?? 0);
         $cashRefunds = (float) ($retByMethod['cash'] ?? 0);
         $gross = (float) $sum->total;
+        $history = $hours->history($branchId);
 
         return [
             'date' => $date,
+            'branch_id' => $branchId,
             'branch' => Branch::find($branchId)?->name,
+            'is_all' => false,
+            'branches' => [],
             'orders' => (int) $sum->c,
             'subtotal' => (float) $sum->subtotal,
             'tax' => (float) $sum->tax,
@@ -70,11 +75,114 @@ class RecapService
             'items' => $items->map(fn ($r) => ['name' => $r->name, 'qty' => (float) $r->qty, 'total' => (float) $r->total])->all(),
             'voided' => count($voids),
             'voids' => $voids,
-            'window' => app(OperatingHours::class)->isDefault() ? null : $from->format('d/m H:i').' - '.$to->format('d/m H:i'),
+            'window' => $hours->isDefault($branchId) ? null : $from->format('d/m H:i').' - '.$to->format('d/m H:i'),
+            'window_full' => $from->format('d/m H:i').' - '.$to->format('d/m H:i'),
+            'last_change' => $history[0] ?? null,
             'open' => DB::table('orders')->whereNull('orders.deleted_at')->where('branch_id', $branchId)->where('status', 'open')->count(),
             'stock' => DailyMenuStock::with('menu')->where('branch_id', $branchId)->whereDate('stock_date', $date)->get()
                 ->map(fn ($s) => ['name' => $s->menu?->name ?? '-', 'quota' => $s->quota, 'sold' => $s->sold, 'left' => $s->remaining()])
                 ->sortBy('name')->values()->all(),
+        ];
+    }
+
+    /**
+     * Gabungan beberapa cabang; tiap cabang dihitung memakai jam operasionalnya sendiri lalu dijumlahkan.
+     *
+     * @param  array<int, int|string>  $branchIds
+     * @return array<string, mixed>
+     */
+    public function allBranches(string $date, array $branchIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $branchIds), fn (int $id) => $id > 0)));
+        $subtotal = $tax = $service = $gross = $returnsTotal = $cashExpected = 0.0;
+        $orders = $returnsCount = $voided = $open = 0;
+        $byMethod = $byType = $items = $stock = $voids = $branches = [];
+
+        foreach ($ids as $bid) {
+            $r = $this->daily($bid, $date);
+            $orders += $r['orders'];
+            $subtotal += $r['subtotal'];
+            $tax += $r['tax'];
+            $service += $r['service'];
+            $gross += $r['gross'];
+            $returnsCount += $r['returns_count'];
+            $returnsTotal += $r['returns_total'];
+            $cashExpected += $r['cash_expected'];
+            $voided += $r['voided'];
+            $open += $r['open'];
+
+            foreach ($r['by_method'] as $x) {
+                $label = $x['label'];
+                $byMethod[$label] ??= ['label' => $label, 'count' => 0, 'total' => 0.0];
+                $byMethod[$label]['count'] += $x['count'];
+                $byMethod[$label]['total'] += $x['total'];
+            }
+            foreach ($r['by_type'] as $x) {
+                $label = $x['label'];
+                $byType[$label] ??= ['label' => $label, 'count' => 0, 'total' => 0.0];
+                $byType[$label]['count'] += $x['count'];
+                $byType[$label]['total'] += $x['total'];
+            }
+            foreach ($r['items'] as $x) {
+                $name = $x['name'];
+                $items[$name] ??= ['name' => $name, 'qty' => 0.0, 'total' => 0.0];
+                $items[$name]['qty'] += $x['qty'];
+                $items[$name]['total'] += $x['total'];
+            }
+            foreach ($r['stock'] as $x) {
+                $stock[] = [
+                    'name' => ($r['branch'] ? $r['branch'].' · ' : '').$x['name'],
+                    'quota' => $x['quota'],
+                    'sold' => $x['sold'],
+                    'left' => $x['left'],
+                ];
+            }
+            foreach ($r['voids'] as $v) {
+                $v['branch'] = $r['branch'];
+                $voids[] = $v;
+            }
+
+            $branches[] = [
+                'id' => $bid,
+                'name' => $r['branch'] ?? "Cabang #{$bid}",
+                'window' => $r['window'] ?? $r['window_full'],
+                'orders' => $r['orders'],
+                'gross' => $r['gross'],
+                'returns_total' => $r['returns_total'],
+                'net' => $r['net'],
+                'voided' => $r['voided'],
+                'open' => $r['open'],
+                'last_change' => $r['last_change'],
+            ];
+        }
+
+        usort($items, fn ($a, $b) => $b['qty'] <=> $a['qty'] ?: strcmp($a['name'], $b['name']));
+        usort($voids, fn ($a, $b) => strcmp($a['time'].$a['number'], $b['time'].$b['number']));
+
+        return [
+            'date' => $date,
+            'branch_id' => null,
+            'branch' => 'Semua cabang ('.count($ids).')',
+            'is_all' => true,
+            'branches' => $branches,
+            'orders' => $orders,
+            'subtotal' => $subtotal,
+            'tax' => $tax,
+            'service' => $service,
+            'gross' => $gross,
+            'returns_count' => $returnsCount,
+            'returns_total' => $returnsTotal,
+            'net' => $gross - $returnsTotal,
+            'by_method' => array_values($byMethod),
+            'by_type' => array_values($byType),
+            'cash_expected' => $cashExpected,
+            'items' => array_slice($items, 0, 15),
+            'voided' => $voided,
+            'voids' => $voids,
+            'window' => null,
+            'last_change' => null,
+            'open' => $open,
+            'stock' => $stock,
         ];
     }
 
@@ -91,7 +199,7 @@ class RecapService
             $center((string) $r['branch']);
         }
         $center(\Illuminate\Support\Carbon::parse($r['date'])->format('d/m/Y'));
-        if ($r['window']) {
+        if (! empty($r['window'])) {
             $center('Hari operasional '.$r['window']);
         }
         $e->rule();
@@ -102,8 +210,16 @@ class RecapService
         $e->lr('Penjualan', $m($r['gross']));
         $e->lr('Retur ('.$r['returns_count'].')', '-'.$m($r['returns_total']));
         $e->lr('TOTAL BERSIH', $m($r['net']));
-        $e->rule();
 
+        if (! empty($r['is_all']) && ! empty($r['branches'])) {
+            $e->rule()->line('Ringkasan per cabang');
+            foreach ($r['branches'] as $b) {
+                $e->wrap($b['name'].' ('.$b['window'].')');
+                $e->lr("  {$b['orders']} order, {$b['voided']} void", $m($b['net']));
+            }
+        }
+
+        $e->rule();
         $e->line('Metode bayar');
         foreach ($r['by_method'] as $x) {
             $e->lr("  {$x['label']} ({$x['count']})", $m($x['total']));
@@ -141,7 +257,8 @@ class RecapService
         $e->rule();
         $e->lr('Order void', (string) $r['voided']);
         foreach ($r['voids'] as $v) {
-            $e->bold(true)->lr('VOID '.$v['number'], $m($v['total']))->bold(false);
+            $title = 'VOID '.(! empty($v['branch']) ? $v['branch'].' ' : '').$v['number'];
+            $e->bold(true)->lr($title, $m($v['total']))->bold(false);
             $e->wrap($v['time'].($v['by'] ? ' oleh '.$v['by'] : '').($v['reason'] ? ' - '.$v['reason'] : ''), '  ');
         }
         $e->lr('Belum dibayar', (string) $r['open']);

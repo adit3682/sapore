@@ -2,13 +2,14 @@
 
 namespace App\Services;
 
+use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 
 /**
- * Jam operasional per hari. Hari operasional dimulai saat BUKA dan berakhir saat buka berikutnya, sehingga order yang
- * masuk lewat tengah malam (mis. tutup pukul 02.00) tetap masuk hari yang sama dan tidak ada order yang "hilang".
- * Bawaan 00:00 = hari kalender biasa.
+ * Jam operasional per cabang dan per hari.
+ * Hari operasional dimulai saat BUKA dan berakhir saat buka berikutnya, sehingga order yang masuk lewat
+ * tengah malam tetap masuk hari yang sama. Bawaan 00:00 = hari kalender biasa.
  */
 class OperatingHours
 {
@@ -18,10 +19,25 @@ class OperatingHours
     {
     }
 
-    /** @return array<string, array{open: string, close: string}> */
-    public function all(): array
+    private function key(?int $branchId = null): string
     {
-        $saved = json_decode((string) $this->settings->get('operating_hours'), true) ?: [];
+        return $branchId ? "branch.{$branchId}.operating_hours" : 'operating_hours';
+    }
+
+    private function logKey(int $branchId): string
+    {
+        return "branch.{$branchId}.operating_hours_log";
+    }
+
+    /** @return array<string, array{open: string, close: string}> */
+    public function all(?int $branchId = null): array
+    {
+        $raw = $branchId ? $this->settings->get($this->key($branchId)) : null;
+        if ($raw === null) {
+            $raw = $this->settings->get('operating_hours');
+        }
+
+        $saved = json_decode((string) $raw, true) ?: [];
         $out = [];
         foreach (array_keys(self::DAYS) as $key) {
             $out[$key] = [
@@ -33,26 +49,61 @@ class OperatingHours
         return $out;
     }
 
-    public function save(array $hours): void
+    public function hasBranchOverride(int $branchId): bool
+    {
+        return $this->settings->get($this->key($branchId)) !== null;
+    }
+
+    public function save(array $hours, ?int $branchId = null, ?User $by = null): void
     {
         $clean = [];
         foreach (array_keys(self::DAYS) as $key) {
-            $clean[$key] = ['open' => $this->time($hours[$key]['open'] ?? '00:00'), 'close' => $this->time($hours[$key]['close'] ?? '00:00')];
+            $clean[$key] = [
+                'open' => $this->time($hours[$key]['open'] ?? '00:00'),
+                'close' => $this->time($hours[$key]['close'] ?? '00:00'),
+            ];
         }
-        $this->settings->set('operating_hours', json_encode($clean));
+
+        $before = $branchId ? $this->all($branchId) : null;
+        $this->settings->set($this->key($branchId), json_encode($clean));
+
+        if ($branchId && $by && $before !== $clean) {
+            $changes = [];
+            foreach (self::DAYS as $k => $label) {
+                if ($before[$k]['open'] !== $clean[$k]['open'] || $before[$k]['close'] !== $clean[$k]['close']) {
+                    $changes[] = "{$label} {$before[$k]['open']}-{$before[$k]['close']} -> {$clean[$k]['open']}-{$clean[$k]['close']}";
+                }
+            }
+            if ($changes) {
+                $log = $this->history($branchId);
+                array_unshift($log, [
+                    'at' => now()->format('d/m/Y H:i'),
+                    'by' => $by->name,
+                    'changes' => implode(', ', $changes),
+                ]);
+                $this->settings->set($this->logKey($branchId), json_encode(array_slice($log, 0, 10)));
+            }
+        }
+
         Cache::forget(SettingsService::CACHE_KEY);
     }
 
-    public function isDefault(): bool
+    /** @return array<int, array{at: string, by: string, changes: string}> */
+    public function history(int $branchId): array
     {
-        return collect($this->all())->every(fn ($h) => $h['open'] === '00:00');
+        return json_decode((string) $this->settings->get($this->logKey($branchId)), true) ?: [];
+    }
+
+    public function isDefault(?int $branchId = null): bool
+    {
+        return collect($this->all($branchId))->every(fn ($h) => $h['open'] === '00:00');
     }
 
     /** @return array{0: Carbon, 1: Carbon} awal (termasuk) dan akhir (tidak termasuk) hari operasional pada tanggal itu */
-    public function window(string|Carbon $date): array
+    public function window(string|Carbon $date, ?int $branchId = null): array
     {
         $day = Carbon::parse($date)->startOfDay();
-        $hours = $this->all();
+        $hours = $this->all($branchId);
         $keys = array_keys(self::DAYS);
 
         $start = $day->copy()->setTimeFromTimeString($hours[$keys[$day->dayOfWeekIso - 1]]['open']);

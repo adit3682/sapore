@@ -249,6 +249,49 @@ class OperatingHoursTest extends TestCase
             ->assertCanNotSeeTableRecords(collect([$b2]));
     }
 
+    public function test_sales_daily_report_aligns_with_branch_operating_hours(): void
+    {
+        $branchA = $this->cashier->branch_id;
+        [$branchB, $cashierB] = $this->makeBranchB();
+
+        $this->hours->save(['mon' => ['open' => '10:00', 'close' => '23:00'], 'tue' => ['open' => '10:00', 'close' => '23:00']], $branchA);
+        $this->hours->save(['mon' => ['open' => '08:00', 'close' => '22:00'], 'tue' => ['open' => '08:00', 'close' => '22:00']], $branchB->id);
+
+        $this->orderFor($this->cashier, '2027-01-04 12:00:00', true);
+        $this->orderFor($this->cashier, '2027-01-05 09:00:00', true); // masih Senin di Cabang A (buka 10:00)
+        $this->orderFor($cashierB, '2027-01-04 12:00:00', true);
+        $this->orderFor($cashierB, '2027-01-05 09:00:00', true);      // sudah Selasa di Cabang B (buka 08:00)
+
+        $this->assertSame('2027-01-04', $this->hours->operatingDay('2027-01-05 09:00:00', $branchA));
+        $this->assertSame('2027-01-05', $this->hours->operatingDay('2027-01-05 09:00:00', $branchB->id));
+
+        $reports = app(\App\Services\ReportService::class);
+        $recap = app(RecapService::class);
+        $monStart = \Illuminate\Support\Carbon::parse('2027-01-04')->startOfDay();
+        $monEnd = \Illuminate\Support\Carbon::parse('2027-01-04')->endOfDay();
+        $tueEnd = \Illuminate\Support\Carbon::parse('2027-01-05')->endOfDay();
+
+        $dailyA = $reports->salesDaily($monStart, $monEnd, $branchA);
+        $this->assertCount(1, $dailyA['rows']);
+        $this->assertSame(2, $dailyA['rows'][0]['orders']);
+        $this->assertEquals($recap->daily($branchA, '2027-01-04')['net'], (float) $dailyA['rows'][0]['total']);
+
+        $dailyB = $reports->salesDaily($monStart, $monEnd, $branchB->id);
+        $this->assertCount(1, $dailyB['rows']);
+        $this->assertSame(1, $dailyB['rows'][0]['orders']);
+        $this->assertEquals($recap->daily($branchB->id, '2027-01-04')['net'], (float) $dailyB['rows'][0]['total']);
+
+        $dailyAllMon = $reports->salesDaily($monStart, $monEnd, null);
+        $this->assertCount(1, $dailyAllMon['rows']);
+        $this->assertSame(3, $dailyAllMon['rows'][0]['orders']);
+        $this->assertEquals($recap->allBranches('2027-01-04', [$branchA, $branchB->id])['net'], (float) $dailyAllMon['rows'][0]['total']);
+
+        $dailyAllTwoDays = $reports->salesDaily($monStart, $tueEnd, null);
+        $this->assertCount(2, $dailyAllTwoDays['rows']);
+        $this->assertSame(3, $dailyAllTwoDays['rows'][0]['orders']);
+        $this->assertSame(1, $dailyAllTwoDays['rows'][1]['orders']);
+    }
+
     public function test_waiter_can_delete_an_unpaid_order_with_the_password(): void
     {
         $del = app(DeletionService::class);

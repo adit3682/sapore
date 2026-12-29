@@ -36,21 +36,114 @@ class ReportService
      */
     public function salesDaily(Carbon $from, Carbon $to, ?int $branchId): array
     {
-        $paid = fn () => DB::table('orders')->whereNull('orders.deleted_at')->whereIn('orders.status', ['paid', 'returned'])
-            ->whereBetween('orders.paid_at', [$from, $to])
-            ->when($branchId, fn ($q, $b) => $q->where('orders.branch_id', $b));
+        $hours = app(OperatingHours::class);
+        $branchIds = $branchId ? [$branchId] : Branch::query()->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $hasCustomHours = collect($branchIds)->contains(fn (int $id) => ! $hours->isDefault($id));
 
-        $days = $paid()->selectRaw('DATE(orders.paid_at) as day, COUNT(*) as orders_count, SUM(orders.subtotal) as subtotal, SUM(orders.tax_amount) as tax, SUM(orders.service_amount) as service, SUM(orders.total) as total')
-            ->groupByRaw('DATE(orders.paid_at)')->get()->keyBy('day');
+        if (! $hasCustomHours) {
+            $paid = fn () => DB::table('orders')->whereNull('orders.deleted_at')->whereIn('orders.status', ['paid', 'returned'])
+                ->whereBetween('orders.paid_at', [$from, $to])
+                ->when($branchId, fn ($q, $b) => $q->where('orders.branch_id', $b));
 
-        $cost = $paid()->join('order_items', 'order_items.order_id', '=', 'orders.id')
-            ->selectRaw('DATE(orders.paid_at) as day, SUM(order_items.unit_cost * order_items.qty) as cost')
-            ->groupByRaw('DATE(orders.paid_at)')->pluck('cost', 'day');
+            $days = $paid()->selectRaw('DATE(orders.paid_at) as day, COUNT(*) as orders_count, SUM(orders.subtotal) as subtotal, SUM(orders.tax_amount) as tax, SUM(orders.service_amount) as service, SUM(orders.total) as total')
+                ->groupByRaw('DATE(orders.paid_at)')->get()->keyBy('day');
 
-        $returns = DB::table('order_returns')->whereBetween('returned_at', [$from, $to])
-            ->when($branchId, fn ($q, $b) => $q->where('branch_id', $b))
-            ->selectRaw("DATE(returned_at) as day, SUM(subtotal_refund) as subtotal, SUM(tax_refund) as tax, SUM(service_refund) as service, SUM(total_refund) as total, SUM(CASE WHEN mode = 'restock' THEN cost_refund ELSE 0 END) as cost")
-            ->groupByRaw('DATE(returned_at)')->get()->keyBy('day');
+            $cost = $paid()->join('order_items', 'order_items.order_id', '=', 'orders.id')
+                ->selectRaw('DATE(orders.paid_at) as day, SUM(order_items.unit_cost * order_items.qty) as cost')
+                ->groupByRaw('DATE(orders.paid_at)')->pluck('cost', 'day');
+
+            $returns = DB::table('order_returns')->whereBetween('returned_at', [$from, $to])
+                ->when($branchId, fn ($q, $b) => $q->where('branch_id', $b))
+                ->selectRaw("DATE(returned_at) as day, SUM(subtotal_refund) as subtotal, SUM(tax_refund) as tax, SUM(service_refund) as service, SUM(total_refund) as total, SUM(CASE WHEN mode = 'restock' THEN cost_refund ELSE 0 END) as cost")
+                ->groupByRaw('DATE(returned_at)')->get()->keyBy('day');
+        } else {
+            $fromDay = $from->copy()->startOfDay()->toDateString();
+            $toDay = $to->copy()->startOfDay()->toDateString();
+            $minStart = null;
+            $maxEnd = null;
+            $branchHours = [];
+
+            foreach ($branchIds as $bid) {
+                [$ws] = $hours->window($fromDay, $bid);
+                [, $we] = $hours->window($toDay, $bid);
+                $minStart = $minStart === null || $ws->lessThan($minStart) ? $ws : $minStart;
+                $maxEnd = $maxEnd === null || $we->greaterThan($maxEnd) ? $we : $maxEnd;
+                $branchHours[$bid] = $hours->all($bid);
+            }
+
+            $keys = array_keys(OperatingHours::DAYS);
+            $dayOf = function (string $ts, int $bid) use ($branchHours, $hours, $keys): string {
+                $t = Carbon::parse($ts);
+                $d = $t->copy()->startOfDay();
+                $h = $branchHours[$bid] ?? $hours->all($bid);
+                $open = $d->copy()->setTimeFromTimeString($h[$keys[$d->dayOfWeekIso - 1]]['open']);
+
+                return $t->lessThan($open) ? $d->subDay()->toDateString() : $d->toDateString();
+            };
+
+            $minStr = $minStart->toDateTimeString();
+            $maxStr = $maxEnd->toDateTimeString();
+            $dayBuckets = [];
+            $costBuckets = [];
+            $retBuckets = [];
+
+            $orderRows = DB::table('orders')->whereNull('orders.deleted_at')->whereIn('orders.status', ['paid', 'returned'])
+                ->where('orders.paid_at', '>=', $minStr)->where('orders.paid_at', '<', $maxStr)
+                ->when($branchId, fn ($q, $b) => $q->where('orders.branch_id', $b))
+                ->get(['id', 'branch_id', 'paid_at', 'subtotal', 'tax_amount', 'service_amount', 'total']);
+
+            foreach ($orderRows as $o) {
+                $day = $dayOf((string) $o->paid_at, (int) $o->branch_id);
+                if ($day < $fromDay || $day > $toDay) {
+                    continue;
+                }
+                $dayBuckets[$day] ??= (object) ['day' => $day, 'orders_count' => 0, 'subtotal' => '0', 'tax' => '0', 'service' => '0', 'total' => '0'];
+                $dayBuckets[$day]->orders_count++;
+                $dayBuckets[$day]->subtotal = bcadd($dayBuckets[$day]->subtotal, $this->money($o->subtotal), 2);
+                $dayBuckets[$day]->tax = bcadd($dayBuckets[$day]->tax, $this->money($o->tax_amount), 2);
+                $dayBuckets[$day]->service = bcadd($dayBuckets[$day]->service, $this->money($o->service_amount), 2);
+                $dayBuckets[$day]->total = bcadd($dayBuckets[$day]->total, $this->money($o->total), 2);
+            }
+
+            $costRows = DB::table('order_items')->join('orders', 'orders.id', '=', 'order_items.order_id')
+                ->whereNull('orders.deleted_at')->whereIn('orders.status', ['paid', 'returned'])
+                ->where('orders.paid_at', '>=', $minStr)->where('orders.paid_at', '<', $maxStr)
+                ->when($branchId, fn ($q, $b) => $q->where('orders.branch_id', $b))
+                ->selectRaw('orders.id, orders.branch_id, orders.paid_at, SUM(order_items.unit_cost * order_items.qty) as cost')
+                ->groupBy('orders.id', 'orders.branch_id', 'orders.paid_at')->get();
+
+            foreach ($costRows as $cr) {
+                $day = $dayOf((string) $cr->paid_at, (int) $cr->branch_id);
+                if ($day < $fromDay || $day > $toDay) {
+                    continue;
+                }
+                $costBuckets[$day] = bcadd($costBuckets[$day] ?? '0', number_format((float) $cr->cost, 6, '.', ''), 6);
+            }
+
+            $retRows = DB::table('order_returns')
+                ->where('returned_at', '>=', $minStr)->where('returned_at', '<', $maxStr)
+                ->when($branchId, fn ($q, $b) => $q->where('branch_id', $b))
+                ->get(['branch_id', 'returned_at', 'subtotal_refund', 'tax_refund', 'service_refund', 'total_refund', 'mode', 'cost_refund']);
+
+            foreach ($retRows as $rr) {
+                $day = $dayOf((string) $rr->returned_at, (int) $rr->branch_id);
+                if ($day < $fromDay || $day > $toDay) {
+                    continue;
+                }
+                $retBuckets[$day] ??= (object) ['day' => $day, 'subtotal' => '0', 'tax' => '0', 'service' => '0', 'total' => '0', 'cost' => '0'];
+                $retBuckets[$day]->subtotal = bcadd($retBuckets[$day]->subtotal, $this->money($rr->subtotal_refund), 2);
+                $retBuckets[$day]->tax = bcadd($retBuckets[$day]->tax, $this->money($rr->tax_refund), 2);
+                $retBuckets[$day]->service = bcadd($retBuckets[$day]->service, $this->money($rr->service_refund), 2);
+                $retBuckets[$day]->total = bcadd($retBuckets[$day]->total, $this->money($rr->total_refund), 2);
+                if ($rr->mode === 'restock') {
+                    $retBuckets[$day]->cost = bcadd($retBuckets[$day]->cost, number_format((float) $rr->cost_refund, 6, '.', ''), 6);
+                }
+            }
+
+            $days = collect($dayBuckets);
+            $cost = collect($costBuckets);
+            $returns = collect($retBuckets);
+        }
 
         $rows = [];
         $t = ['orders' => 0, 'subtotal' => '0', 'tax' => '0', 'service' => '0', 'total' => '0', 'cost' => '0', 'returns' => '0'];
@@ -111,6 +204,7 @@ class ReportService
                 'Penjualan neto = jumlah harga item sebelum pajak dan service, sudah dikurangi retur. HPP memakai harga pokok saat transaksi terjadi.',
                 'Retur dikurangkan pada tanggal retur, bukan tanggal order. Hari dengan retur lebih besar dari penjualan tampil negatif.',
                 'Retur yang dibuang (waste) tetap membebankan HPP sehingga margin bisa negatif; hanya retur kembali ke stok (restock) yang mengurangi HPP.',
+                'Hari operasional mengikuti pengaturan jam buka tiap cabang (diatur Manager di Pengaturan > Jam Operasional).',
             ],
         ];
     }

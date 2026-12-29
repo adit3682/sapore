@@ -113,6 +113,18 @@ class OperatingHours
         return [$start, $end];
     }
 
+    /** Tanggal hari operasional (Y-m-d) untuk sebuah waktu pada cabang tertentu. */
+    public function operatingDay(string|Carbon $timestamp, ?int $branchId = null): string
+    {
+        $ts = Carbon::parse($timestamp);
+        $day = $ts->copy()->startOfDay();
+        $hours = $this->all($branchId);
+        $keys = array_keys(self::DAYS);
+        $open = $day->copy()->setTimeFromTimeString($hours[$keys[$day->dayOfWeekIso - 1]]['open']);
+
+        return $ts->lessThan($open) ? $day->subDay()->toDateString() : $day->toDateString();
+    }
+
     private function time(mixed $value): string
     {
         return preg_match('/^([01]\d|2[0-3]):[0-5]\d/', (string) $value) ? substr((string) $value, 0, 5) : '00:00';

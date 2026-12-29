@@ -11,11 +11,12 @@
         .sp-receipt { width: {{ $width }}; margin: 0 auto; background: #fff; color: #000; padding: 4mm 3mm; font-family: 'Courier New', Courier, monospace; font-size: 12px; line-height: 1.35; box-shadow: 0 1px 6px rgba(0,0,0,.18); }
         .sp-receipt .c { text-align: center; }
         .sp-receipt .b { font-weight: 700; }
-        .sp-receipt .row { display: flex; justify-content: space-between; gap: 6px; }
-        .sp-receipt .row span:last-child { text-align: right; white-space: nowrap; }
+        .sp-receipt table.row { width: 100%; border-collapse: collapse; margin: 0; padding: 0; }
+        .sp-receipt table.row td { padding: 0; vertical-align: top; border: 0; }
+        .sp-receipt table.row td.r { text-align: right; white-space: nowrap; }
         .sp-receipt hr { border: 0; border-top: 1px dashed #000; margin: 5px 0; }
         .sp-receipt hr.double { border-top: 3px double #000; margin: 6px 0; }
-        .sp-receipt .big { font-size: 15px; letter-spacing: 1px; }
+        .sp-receipt .big { font-size: 14px; letter-spacing: 0.5px; }
         .sp-receipt .small { font-size: 10.5px; }
         .sp-receipt .note { padding-left: 8px; font-size: 10.5px; }
         @media print {
@@ -45,55 +46,57 @@
 
         @if ($isReturn)
             <div class="c b">STRUK RETUR</div>
-            <div class="row"><span>No. Retur</span><span>{{ $r['number'] }}</span></div>
-            <div class="row"><span>Order asal</span><span>{{ $r['order_number'] }}</span></div>
+            <table class="row"><tr><td>No. Retur</td><td class="r">{{ $r['number'] }}</td></tr></table>
+            <table class="row"><tr><td>Order asal</td><td class="r">{{ $r['order_number'] }}</td></tr></table>
         @else
-            <div class="row"><span>No. Order</span><span>{{ $r['number'] }}</span></div>
+            <table class="row"><tr><td>No. Order</td><td class="r">{{ $r['number'] }}</td></tr></table>
         @endif
-        <div class="row"><span>Tanggal</span><span>{{ $r['date'] }}</span></div>
-        @if ($r['cashier']) <div class="row"><span>{{ $isReturn ? 'Diproses' : 'Kasir' }}</span><span>{{ $r['cashier'] }}</span></div> @endif
+        <table class="row"><tr><td>Tanggal</td><td class="r">{{ $r['date'] }}</td></tr></table>
+        @if ($r['cashier'])
+            <table class="row"><tr><td>{{ $isReturn ? 'Diproses' : 'Kasir' }}</td><td class="r">{{ $r['cashier'] }}</td></tr></table>
+        @endif
         @if (! $isReturn)
-            <div class="row"><span>Tipe</span><span>{{ $r['order_type'] }}{{ $r['table'] ? ' / Meja ' . $r['table'] : '' }}</span></div>
+            <table class="row"><tr><td>Tipe</td><td class="r">{{ $r['order_type'] }}{{ $r['table'] ? ' / Meja ' . $r['table'] : '' }}</td></tr></table>
         @endif
         <hr>
 
         @foreach ($r['lines'] as $line)
             <div>{{ $line['name'] }}</div>
-            <div class="row"><span>&nbsp;&nbsp;{{ $line['qty'] }} x {{ number_format((float) $line['unit_price'], 0, ',', '.') }}</span><span>{{ $minus }}{{ $rp($line['line_total']) }}</span></div>
+            <table class="row"><tr><td>&nbsp;&nbsp;{{ $line['qty'] }} x {{ number_format((float) $line['unit_price'], 0, ',', '.') }}</td><td class="r">{{ $minus }}{{ $rp($line['line_total']) }}</td></tr></table>
             @if (! empty($line['note']))
                 <div class="note">* {{ $line['note'] }}</div>
             @endif
         @endforeach
         <hr>
 
-        <div class="row"><span>Subtotal</span><span>{{ $minus }}{{ $rp($r['subtotal']) }}</span></div>
+        <table class="row"><tr><td>Subtotal</td><td class="r">{{ $minus }}{{ $rp($r['subtotal']) }}</td></tr></table>
         @if (! $isReturn)
-            <div class="row"><span>Pajak ({{ $r['tax_rate'] }}%)</span><span>{{ $rp($r['tax']) }}</span></div>
-            <div class="row"><span>Service ({{ $r['service_rate'] }}%)</span><span>{{ $rp($r['service']) }}</span></div>
+            <table class="row"><tr><td>Pajak ({{ $r['tax_rate'] }}%)</td><td class="r">{{ $rp($r['tax']) }}</td></tr></table>
+            <table class="row"><tr><td>Service ({{ $r['service_rate'] }}%)</td><td class="r">{{ $rp($r['service']) }}</td></tr></table>
         @else
-            <div class="row"><span>Pajak</span><span>-{{ $rp($r['tax']) }}</span></div>
-            <div class="row"><span>Service</span><span>-{{ $rp($r['service']) }}</span></div>
+            <table class="row"><tr><td>Pajak</td><td class="r">-{{ $rp($r['tax']) }}</td></tr></table>
+            <table class="row"><tr><td>Service</td><td class="r">-{{ $rp($r['service']) }}</td></tr></table>
         @endif
         <hr class="double">
-        <div class="row b big"><span>{{ $isReturn ? 'DIKEMBALIKAN' : 'TOTAL' }}</span><span>{{ $minus }}{{ $rp($r['total']) }}</span></div>
+        <table class="row b big"><tr><td>{{ $isReturn ? 'DIKEMBALIKAN' : 'TOTAL' }}</td><td class="r">{{ $minus }}{{ $rp($r['total']) }}</td></tr></table>
         <hr class="double">
 
         @if ($isReturn)
-            <div class="row"><span>Dana via</span><span>{{ $r['refund_method'] }}</span></div>
-            <div class="row"><span>Makanan</span><span>{{ $r['mode'] }}</span></div>
+            <table class="row"><tr><td>Dana via</td><td class="r">{{ $r['refund_method'] }}</td></tr></table>
+            <table class="row"><tr><td>Makanan</td><td class="r">{{ $r['mode'] }}</td></tr></table>
             <div class="small">Alasan: {{ $r['reason'] }}</div>
         @else
-            <div class="row"><span>Bayar ({{ $r['payment_method'] }})</span><span>{{ $rp($r['amount_paid']) }}</span></div>
+            <table class="row"><tr><td>Bayar ({{ $r['payment_method'] }})</td><td class="r">{{ $rp($r['amount_paid']) }}</td></tr></table>
             @if ((float) $r['change'] > 0)
-                <div class="row"><span>Kembali</span><span>{{ $rp($r['change']) }}</span></div>
+                <table class="row"><tr><td>Kembali</td><td class="r">{{ $rp($r['change']) }}</td></tr></table>
             @endif
 
             @if (! empty($r['returns']))
                 <hr>
                 @foreach ($r['returns'] as $ret)
-                    <div class="row small"><span>Retur {{ $ret['number'] }}</span><span>-{{ $rp($ret['total']) }}</span></div>
+                    <table class="row small"><tr><td>Retur {{ $ret['number'] }}</td><td class="r">-{{ $rp($ret['total']) }}</td></tr></table>
                 @endforeach
-                <div class="row b"><span>Total bersih</span><span>{{ $rp($r['net_total']) }}</span></div>
+                <table class="row b"><tr><td>Total bersih</td><td class="r">{{ $rp($r['net_total']) }}</td></tr></table>
             @endif
         @endif
 

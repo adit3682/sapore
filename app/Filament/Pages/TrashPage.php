@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Models\DailyMenuStock;
 use App\Models\Menu;
 use App\Models\Order;
 use App\Support\Access;
@@ -12,6 +13,7 @@ use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 /** Sampah: order dan menu yang dihapus. Bisa dipulihkan; dibuang permanen otomatis setelah 30 hari. */
 class TrashPage extends Page implements HasTable
@@ -82,6 +84,19 @@ class TrashPage extends Page implements HasTable
                     ->visible(fn () => Access::can(auth()->user(), 'trash', 'purge'))
                     ->requiresConfirmation()->modalDescription('Data ini hilang selamanya dan tidak bisa dipulihkan.')
                     ->action(function ($record) {
+                        if ($record instanceof Menu && DailyMenuStock::where('menu_id', $record->id)->exists()) {
+                            Notification::make()->danger()->title('Tidak bisa dihapus permanen')->body('Menu ini masih punya histori stok harian untuk rekap. Biarkan di Sampah agar histori tetap utuh.')->send();
+
+                            return;
+                        }
+                        if ($record instanceof Order) {
+                            $status = $record->status instanceof \BackedEnum ? $record->status->value : (string) $record->status;
+                            if (in_array($status, ['paid', 'returned', 'void'], true) || DB::table('order_returns')->where('order_id', $record->id)->exists()) {
+                                Notification::make()->danger()->title('Tidak bisa dihapus permanen')->body('Order ini masih bagian dari histori audit/rekap (dibayar/retur/void). Biarkan di Sampah agar rekap tetap utuh.')->send();
+
+                                return;
+                            }
+                        }
                         try {
                             $record->forceDelete();
                             Notification::make()->success()->title('Dihapus permanen')->send();

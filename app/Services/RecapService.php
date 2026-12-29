@@ -28,9 +28,15 @@ class RecapService
         $byMethod = $paid()->selectRaw('payment_method as k, COUNT(*) as c, COALESCE(SUM(total),0) as total')->groupBy('payment_method')->get();
         $byType = $paid()->selectRaw('order_type as k, COUNT(*) as c, COALESCE(SUM(total),0) as total')->groupBy('order_type')->get();
 
-        $returns = fn () => $between(DB::table('order_returns')->where('branch_id', $branchId), 'returned_at');
-        $ret = $returns()->selectRaw('COUNT(*) as c, COALESCE(SUM(total_refund),0) as total')->first();
-        $retByMethod = $returns()->selectRaw('refund_method as k, COALESCE(SUM(total_refund),0) as total')->groupBy('refund_method')->pluck('total', 'k');
+        $returns = fn () => $between(
+            DB::table('order_returns')
+                ->join('orders', 'orders.id', '=', 'order_returns.order_id')
+                ->whereNull('orders.deleted_at')
+                ->where('order_returns.branch_id', $branchId),
+            'order_returns.returned_at'
+        );
+        $ret = $returns()->selectRaw('COUNT(*) as c, COALESCE(SUM(order_returns.total_refund),0) as total')->first();
+        $retByMethod = $returns()->selectRaw('order_returns.refund_method as k, COALESCE(SUM(order_returns.total_refund),0) as total')->groupBy('order_returns.refund_method')->pluck('total', 'k');
 
         $items = DB::table('order_items')->join('orders', 'orders.id', '=', 'order_items.order_id')->whereNull('orders.deleted_at')
             ->whereIn('orders.status', ['paid', 'returned'])->where('orders.branch_id', $branchId)->where('orders.paid_at', '>=', $from)->where('orders.paid_at', '<', $to)
@@ -49,6 +55,33 @@ class RecapService
                 'reason' => $o->void_reason,
                 'where' => $o->table_label ?: (self::TYPE[$o->order_type] ?? ''),
             ])->all();
+
+        // nota di Sampah (soft-deleted) tetap muncul terpisah untuk audit tanpa mengubah total kas
+        $statusMap = ['open' => 'Belum bayar', 'paid' => 'Dibayar', 'returned' => 'Retur', 'void' => 'Void'];
+        $deleted = Order::onlyTrashed()->with(['cashier', 'deleter'])
+            ->where('branch_id', $branchId)
+            ->where(function ($q) use ($from, $to) {
+                $f = $from->toDateTimeString();
+                $t = $to->toDateTimeString();
+                $q->whereRaw('COALESCE(paid_at, voided_at, created_at) >= ? AND COALESCE(paid_at, voided_at, created_at) < ?', [$f, $t])
+                    ->orWhereRaw('deleted_at >= ? AND deleted_at < ?', [$f, $t]);
+            })
+            ->orderByRaw('COALESCE(deleted_at, created_at)')->get()
+            ->map(function (Order $o) use ($statusMap) {
+                $st = $o->status instanceof \BackedEnum ? $o->status->value : (string) $o->status;
+
+                return [
+                    'number' => $o->number,
+                    'time' => ($o->deleted_at ?? $o->created_at)->format('d/m H:i'),
+                    'total' => (float) $o->total,
+                    'status' => $statusMap[$st] ?? $st,
+                    'where' => $o->table_label ?: (self::TYPE[$o->order_type] ?? ''),
+                    'cashier' => $o->cashier?->name,
+                    'by' => $o->deleter?->name,
+                    'reason' => $o->delete_reason,
+                    'void_reason' => $o->void_reason,
+                ];
+            })->all();
 
         $cashSales = (float) ($byMethod->firstWhere('k', 'cash')->total ?? 0);
         $cashRefunds = (float) ($retByMethod['cash'] ?? 0);
@@ -75,12 +108,18 @@ class RecapService
             'items' => $items->map(fn ($r) => ['name' => $r->name, 'qty' => (float) $r->qty, 'total' => (float) $r->total])->all(),
             'voided' => count($voids),
             'voids' => $voids,
+            'deleted_count' => count($deleted),
+            'deleted' => $deleted,
             'window' => $hours->isDefault($branchId) ? null : $from->format('d/m H:i').' - '.$to->format('d/m H:i'),
             'window_full' => $from->format('d/m H:i').' - '.$to->format('d/m H:i'),
             'last_change' => $history[0] ?? null,
             'open' => DB::table('orders')->whereNull('orders.deleted_at')->where('branch_id', $branchId)->where('status', 'open')->count(),
-            'stock' => DailyMenuStock::with('menu')->where('branch_id', $branchId)->whereDate('stock_date', $date)->get()
-                ->map(fn ($s) => ['name' => $s->menu?->name ?? '-', 'quota' => $s->quota, 'sold' => $s->sold, 'left' => $s->remaining()])
+            'stock' => DailyMenuStock::with(['menu' => fn ($q) => $q->withTrashed()])
+                ->where('branch_id', $branchId)->whereDate('stock_date', $date)->get()
+                ->map(fn ($s) => [
+                    'name' => $s->menu ? $s->menu->name.($s->menu->trashed() ? ' (dihapus)' : '') : '(menu terhapus)',
+                    'quota' => $s->quota, 'sold' => $s->sold, 'left' => $s->remaining(),
+                ])
                 ->sortBy('name')->values()->all(),
         ];
     }
@@ -95,8 +134,8 @@ class RecapService
     {
         $ids = array_values(array_unique(array_filter(array_map('intval', $branchIds), fn (int $id) => $id > 0)));
         $subtotal = $tax = $service = $gross = $returnsTotal = $cashExpected = 0.0;
-        $orders = $returnsCount = $voided = $open = 0;
-        $byMethod = $byType = $items = $stock = $voids = $branches = [];
+        $orders = $returnsCount = $voided = $deletedCount = $open = 0;
+        $byMethod = $byType = $items = $stock = $voids = $deleted = $branches = [];
 
         foreach ($ids as $bid) {
             $r = $this->daily($bid, $date);
@@ -109,6 +148,7 @@ class RecapService
             $returnsTotal += $r['returns_total'];
             $cashExpected += $r['cash_expected'];
             $voided += $r['voided'];
+            $deletedCount += $r['deleted_count'] ?? 0;
             $open += $r['open'];
 
             foreach ($r['by_method'] as $x) {
@@ -141,6 +181,10 @@ class RecapService
                 $v['branch'] = $r['branch'];
                 $voids[] = $v;
             }
+            foreach ($r['deleted'] ?? [] as $d) {
+                $d['branch'] = $r['branch'];
+                $deleted[] = $d;
+            }
 
             $branches[] = [
                 'id' => $bid,
@@ -158,6 +202,7 @@ class RecapService
 
         usort($items, fn ($a, $b) => $b['qty'] <=> $a['qty'] ?: strcmp($a['name'], $b['name']));
         usort($voids, fn ($a, $b) => strcmp($a['time'].$a['number'], $b['time'].$b['number']));
+        usort($deleted, fn ($a, $b) => strcmp($a['time'].$a['number'], $b['time'].$b['number']));
 
         return [
             'date' => $date,
@@ -179,6 +224,8 @@ class RecapService
             'items' => array_slice($items, 0, 15),
             'voided' => $voided,
             'voids' => $voids,
+            'deleted_count' => $deletedCount,
+            'deleted' => $deleted,
             'window' => null,
             'last_change' => null,
             'open' => $open,
@@ -262,6 +309,21 @@ class RecapService
             $title = 'VOID '.(! empty($v['branch']) ? $v['branch'].' ' : '').$v['number'];
             $e->bold(true)->lr($title, $m($v['total']))->bold(false);
             $e->wrap($v['time'].($v['by'] ? ' oleh '.$v['by'] : '').($v['reason'] ? ' - '.$v['reason'] : ''), '  ');
+        }
+        if (! empty($r['deleted_count'])) {
+            $e->lr('Nota dihapus (Sampah)', (string) $r['deleted_count']);
+            foreach ($r['deleted'] as $d) {
+                $title = 'HAPUS '.(! empty($d['branch']) ? $d['branch'].' ' : '').$d['number'];
+                $e->bold(true)->lr($title, $m($d['total']))->bold(false);
+                $meta = 'Hapus '.$d['time'].' | '.$d['status'].($d['where'] ? ' | '.$d['where'] : '');
+                if (! empty($d['by'])) {
+                    $meta .= ' | oleh '.$d['by'];
+                }
+                if (! empty($d['reason'])) {
+                    $meta .= ' - '.$d['reason'];
+                }
+                $e->wrap($meta, '  ');
+            }
         }
         $e->lr('Belum dibayar', (string) $r['open']);
         $e->line('Dicetak '.now()->format('d/m/Y H:i'));

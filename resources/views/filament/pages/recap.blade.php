@@ -121,6 +121,18 @@
             </div>
         @endif
 
-        <div style="font-size:13px;opacity:.7">Order void hari itu: {{ $r['voided'] }} · Order belum dibayar saat ini: {{ $r['open'] }}</div>
+        @if (! empty($r['deleted']))
+            <div class="sp-void" style="border:1px solid #e5c99b;background:#fef8ec;border-radius:10px;padding:10px 12px">
+                <div style="color:#92400e;font-weight:700;margin-bottom:6px">Nota dihapus / Sampah ({{ $r['deleted_count'] }})</div>
+                @foreach ($r['deleted'] as $d)
+                    <div style="color:#92400e;font-size:14px;padding:3px 0;border-bottom:1px solid #f3e0be">
+                        @if (! empty($d['branch']))<b>{{ $d['branch'] }}</b> &middot; @endif<b>{{ $d['number'] }}</b> &middot; {{ $d['time'] }} &middot; {{ $d['status'] }}@if ($d['where']) &middot; {{ $d['where'] }}@endif &middot; {{ $rp($d['total']) }}
+                        <div style="font-size:12px">{{ ! empty($d['by']) ? 'oleh '.$d['by'].' ' : '' }}{{ ! empty($d['reason']) ? '— '.$d['reason'].' · ' : (! empty($d['by']) ? '· ' : '') }}Tidak dihitung ke penjualan.@if ($d['cashier']) Kasir: {{ $d['cashier'] }}.@endif @if ($d['void_reason']) Alasan void: {{ $d['void_reason'] }}.@endif</div>
+                    </div>
+                @endforeach
+            </div>
+        @endif
+
+        <div style="font-size:13px;opacity:.7">Order void hari itu: {{ $r['voided'] }}@if (! empty($r['deleted_count'])) · Nota dihapus (Sampah): {{ $r['deleted_count'] }}@endif · Order belum dibayar saat ini: {{ $r['open'] }}</div>
     </div>
 </x-filament-panels::page>

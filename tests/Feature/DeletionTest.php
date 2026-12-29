@@ -220,26 +220,40 @@ class DeletionTest extends TestCase
         $this->del->deleteOrder($o, 'Salah catat', $this->owner);
         $row = Order::onlyTrashed()->findOrFail($o->id);
 
+        $open = $this->order(1);
+        $this->del->deleteOrder($open, 'Salah catat', $this->owner);
+        Order::onlyTrashed()->whereKey($open->id)->update(['status' => 'open']);
+        $openRow = Order::onlyTrashed()->findOrFail($open->id);
+
         $this->actingAs($this->cashier);
         $this->assertFalse(TrashPage::canAccess());
 
         Livewire::actingAs($this->manager)->test(TrashPage::class)->assertTableActionHidden('purge', $row)->assertTableActionVisible('restore', $row);
         Livewire::actingAs($this->owner)->test(TrashPage::class)->callTableAction('purge', $row);
-        $this->assertDatabaseMissing('orders', ['id' => $o->id]);
+        $this->assertDatabaseHas('orders', ['id' => $o->id]);
+
+        Livewire::actingAs($this->owner)->test(TrashPage::class)->callTableAction('purge', $openRow);
+        $this->assertDatabaseMissing('orders', ['id' => $open->id]);
     }
 
     public function test_old_trash_is_purged_by_command(): void
     {
-        $old = $this->order(1);
-        $this->del->deleteOrder($old, 'Salah catat', $this->owner);
-        $fresh = $this->order(1);
-        $this->del->deleteOrder($fresh, 'Salah catat', $this->owner);
-        Order::onlyTrashed()->whereKey($old->id)->update(['deleted_at' => now()->subDays(31)]);
+        $oldHistory = $this->order(1);
+        $this->del->deleteOrder($oldHistory, 'Salah catat', $this->owner);
+        $oldOpen = $this->order(1);
+        $this->del->deleteOrder($oldOpen, 'Salah catat', $this->owner);
+        $freshOpen = $this->order(1);
+        $this->del->deleteOrder($freshOpen, 'Salah catat', $this->owner);
+
+        Order::onlyTrashed()->whereKey($oldHistory->id)->update(['deleted_at' => now()->subDays(31)]);
+        Order::onlyTrashed()->whereKey($oldOpen->id)->update(['status' => 'open', 'deleted_at' => now()->subDays(31)]);
+        Order::onlyTrashed()->whereKey($freshOpen->id)->update(['status' => 'open']);
 
         $this->artisan('sapore:purge-trash')->assertSuccessful();
 
-        $this->assertDatabaseMissing('orders', ['id' => $old->id]);
-        $this->assertDatabaseHas('orders', ['id' => $fresh->id]);
+        $this->assertDatabaseHas('orders', ['id' => $oldHistory->id]);
+        $this->assertDatabaseMissing('orders', ['id' => $oldOpen->id]);
+        $this->assertDatabaseHas('orders', ['id' => $freshOpen->id]);
     }
 
     public function test_owner_sets_the_delete_password_in_business_settings(): void

@@ -14,8 +14,10 @@
         .sp-receipt .row { display: flex; justify-content: space-between; gap: 6px; }
         .sp-receipt .row span:last-child { text-align: right; white-space: nowrap; }
         .sp-receipt hr { border: 0; border-top: 1px dashed #000; margin: 5px 0; }
+        .sp-receipt hr.double { border-top: 3px double #000; margin: 6px 0; }
         .sp-receipt .big { font-size: 15px; letter-spacing: 1px; }
         .sp-receipt .small { font-size: 10.5px; }
+        .sp-receipt .note { padding-left: 8px; font-size: 10.5px; }
         @media print {
             @page { size: {{ $width }} auto; margin: 2mm; }
             body * { visibility: hidden !important; }
@@ -39,14 +41,14 @@
             @if ($r['address']) <div class="small">{{ $r['address'] }}</div> @endif
             @if ($r['phone']) <div class="small">Telp {{ $r['phone'] }}</div> @endif
         </div>
-        <hr>
+        <hr class="double">
 
         @if ($isReturn)
             <div class="c b">STRUK RETUR</div>
             <div class="row"><span>No. Retur</span><span>{{ $r['number'] }}</span></div>
             <div class="row"><span>Order asal</span><span>{{ $r['order_number'] }}</span></div>
         @else
-            <div class="row"><span>No.</span><span>{{ $r['number'] }}</span></div>
+            <div class="row"><span>No. Order</span><span>{{ $r['number'] }}</span></div>
         @endif
         <div class="row"><span>Tanggal</span><span>{{ $r['date'] }}</span></div>
         @if ($r['cashier']) <div class="row"><span>{{ $isReturn ? 'Diproses' : 'Kasir' }}</span><span>{{ $r['cashier'] }}</span></div> @endif
@@ -58,6 +60,9 @@
         @foreach ($r['lines'] as $line)
             <div>{{ $line['name'] }}</div>
             <div class="row"><span>&nbsp;&nbsp;{{ $line['qty'] }} x {{ number_format((float) $line['unit_price'], 0, ',', '.') }}</span><span>{{ $minus }}{{ $rp($line['line_total']) }}</span></div>
+            @if (! empty($line['note']))
+                <div class="note">* {{ $line['note'] }}</div>
+            @endif
         @endforeach
         <hr>
 
@@ -69,8 +74,9 @@
             <div class="row"><span>Pajak</span><span>-{{ $rp($r['tax']) }}</span></div>
             <div class="row"><span>Service</span><span>-{{ $rp($r['service']) }}</span></div>
         @endif
+        <hr class="double">
         <div class="row b big"><span>{{ $isReturn ? 'DIKEMBALIKAN' : 'TOTAL' }}</span><span>{{ $minus }}{{ $rp($r['total']) }}</span></div>
-        <hr>
+        <hr class="double">
 
         @if ($isReturn)
             <div class="row"><span>Dana via</span><span>{{ $r['refund_method'] }}</span></div>

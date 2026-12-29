@@ -142,6 +142,18 @@ final class Access
         return self::branchScope($user) === null;
     }
 
+    /** Cabang yang berlaku untuk permintaan API: akun cabang terkunci; akun pusat boleh memilih lewat ?branch_id. */
+    public static function apiBranch(?User $user, mixed $requested): ?int
+    {
+        $scope = self::branchScope($user);
+        if ($scope !== null) {
+            return $scope > 0 ? $scope : null;
+        }
+        $id = (int) ($requested ?: $user?->branch_id);
+
+        return $id > 0 ? $id : null;
+    }
+
     /** @return Collection<int, string> id => nama cabang yang boleh dipilih pengguna */
     public static function branchOptions(?User $user): Collection
     {

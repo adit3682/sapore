@@ -30,6 +30,7 @@ class OrderController extends Controller
         $orders = Order::with(['items', 'returns.items', 'tickets', 'cashier'])
             ->when($request->query('kitchen_status'), fn ($q, $st) => $q->whereHas('tickets', fn ($t) => $t->where('status', $st)))
             ->when(Access::branchScope($request->user()) !== null, fn ($q) => $q->where('branch_id', Access::branchScope($request->user())))
+            ->when(Access::branchScope($request->user()) === null && $request->query('branch_id'), fn ($q) => $q->where('branch_id', (int) $request->query('branch_id')))
             ->when($request->query('status'), fn ($q, $s) => $q->where('status', $s))
             ->when($request->query('date'), fn ($q, $d) => $q->whereDate('created_at', $d))
             ->latest('id')->limit(100)->get();

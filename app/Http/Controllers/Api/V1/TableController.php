@@ -18,7 +18,7 @@ class TableController extends Controller
     {
         $settings = app(SettingsService::class);
         $enabled = $settings->tablesEnabled();
-        $branchId = $request->user()->branch_id;
+        $branchId = \App\Support\Access::apiBranch($request->user(), $request->query('branch_id'));
 
         $tables = ($enabled && $branchId) ? app(TableService::class)->board((int) $branchId) : collect();
 
@@ -35,6 +35,9 @@ class TableController extends Controller
                 'selectable' => $t->occupancy() !== 'open',
                 'order_uuid' => $t->heldOrder?->uuid,
                 'order_number' => $t->heldOrder?->number,
+                'customer_name' => $t->heldOrder?->customer_name,
+                'total' => $t->heldOrder ? (string) $t->heldOrder->total : null,
+                'since' => ($t->heldOrder?->paid_at ?? $t->heldOrder?->created_at)?->toIso8601String(),
             ])->values(),
         ]);
     }
@@ -43,7 +46,7 @@ class TableController extends Controller
     public function release(OrderActionRequest $request, int $id): JsonResponse
     {
         abort_unless(\App\Support\Access::can($request->user(), 'table_status', 'update'), 403);
-        $table = \App\Models\DiningTable::where('branch_id', $request->user()->branch_id)->findOrFail($id);
+        $table = \App\Models\DiningTable::where('branch_id', \App\Support\Access::apiBranch($request->user(), $request->query('branch_id')))->findOrFail($id);
 
         try {
             $n = app(TableService::class)->release($table, $request->user());

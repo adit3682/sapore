@@ -84,6 +84,11 @@ class AuthController extends Controller
             'must_change_password' => (bool) $user->must_change_password,
             // kemampuan akun, supaya aplikasi menampilkan tombol yang sesuai
             'abilities' => [
+                'pos' => app(\App\Services\OrderService::class)->canSell($user),
+                'recap' => \App\Support\Access::can($user, 'recap', 'view'),
+                'tables' => \App\Support\Access::can($user, 'tables', 'view'),
+                'table_release' => \App\Support\Access::can($user, 'table_status', 'update'),
+                'choose_branch' => \App\Support\Access::isCentral($user) && ! $user->branch_id,
                 'pay' => app(\App\Services\OrderService::class)->canPay($user),
                 'void' => \App\Support\Access::can($user, 'orders', 'void'),
                 'delete_order' => \App\Support\Access::can($user, 'orders', 'delete'),

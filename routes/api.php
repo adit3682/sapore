@@ -21,6 +21,8 @@ Route::prefix('v1')->group(function () {
         Route::post('auth/logout', [AuthController::class, 'logout']);
 
         Route::middleware(EnsurePasswordChangedApi::class)->group(function () {
+            Route::get('branches', [\App\Http\Controllers\Api\V1\BranchController::class, 'index']);
+            Route::get('recap', [\App\Http\Controllers\Api\V1\RecapController::class, 'index']);
             Route::get('catalog', [CatalogController::class, 'index']);
             Route::get('payment-accounts', [\App\Http\Controllers\Api\V1\PaymentAccountController::class, 'index']);
             Route::get('tables', [\App\Http\Controllers\Api\V1\TableController::class, 'index']);

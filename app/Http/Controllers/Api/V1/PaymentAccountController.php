@@ -12,7 +12,7 @@ class PaymentAccountController extends Controller
     /** Tujuan pembayaran non-tunai untuk cabang kasir: QRIS (gambar), rekening bank, catatan kartu. */
     public function index(OrderActionRequest $request): JsonResponse
     {
-        $accounts = PaymentAccount::forBranch($request->user()->branch_id ? (int) $request->user()->branch_id : null)->get();
+        $accounts = PaymentAccount::forBranch(\App\Support\Access::apiBranch($request->user(), $request->query('branch_id')))->get();
 
         return response()->json([
             'data' => $accounts->map(fn ($a) => [

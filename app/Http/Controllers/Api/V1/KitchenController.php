@@ -27,7 +27,7 @@ class KitchenController extends Controller
             'station' => $station,
             'locked' => KitchenBoardService::lockedStation($request->user()) !== null,
             'server_time' => now()->toIso8601String(),
-            'tickets' => KitchenTicketResource::collection($this->board->active($request->user(), $station)),
+            'tickets' => KitchenTicketResource::collection($this->board->active($request->user(), $station, (int) $request->query('branch_id') ?: null)),
         ]);
     }
 

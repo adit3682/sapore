@@ -20,7 +20,7 @@ class CatalogController extends Controller
      */
     public function index(OrderActionRequest $request): JsonResponse
     {
-        $branchId = $request->user()->branch_id;
+        $branchId = \App\Support\Access::apiBranch($request->user(), $request->query('branch_id'));
         $since = $request->query('updated_since');
         $sinceAt = $since ? Carbon::parse($since) : null;
 

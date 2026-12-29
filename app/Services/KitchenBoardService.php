@@ -30,18 +30,18 @@ class KitchenBoardService
         return self::lockedStation($user) ?? (isset(KitchenTicket::STATIONS[$requested]) ? $requested : 'food');
     }
 
-    public function query(?User $user, string $station): Builder
+    public function query(?User $user, string $station, ?int $branchId = null): Builder
     {
-        $scope = Access::branchScope($user);
+        $scope = Access::branchScope($user) ?? $branchId; // $branchId hanya berlaku untuk akun pusat
 
         return KitchenTicket::query()->where('station', $station)
             ->whereHas('order', fn ($q) => $q->whereNull('deleted_at')->when($scope !== null, fn ($q) => $q->where('branch_id', $scope)));
     }
 
     /** @return Collection<int, KitchenTicket> */
-    public function active(?User $user, string $station): Collection
+    public function active(?User $user, string $station, ?int $branchId = null): Collection
     {
-        return $this->query($user, $station)->with(['order.cashier', 'order.branch'])
+        return $this->query($user, $station, $branchId)->with(['order.cashier', 'order.branch'])
             ->where('updated_at', '>=', now()->subDay())
             ->where(fn ($q) => $q->whereIn('status', KitchenTicket::ACTIVE)
                 ->orWhere(fn ($c) => $c->where('status', 'cancelled')->whereNull('closed_at')))

@@ -38,7 +38,7 @@ class ReceiptService
             'order_type' => self::ORDER_TYPE[$order->order_type] ?? $order->order_type,
             'lines' => $order->items->map(fn ($i) => [
                 'name' => $i->name, 'qty' => $this->qty((string) $i->qty),
-                'unit_price' => (string) $i->unit_price, 'line_total' => (string) $i->line_total,
+                'unit_price' => (string) $i->unit_price, 'line_total' => (string) $i->line_total, 'note' => $i->note ?? null,
             ])->values()->all(),
             'subtotal' => (string) $order->subtotal,
             'tax_rate' => (string) (float) $order->tax_rate,
@@ -71,7 +71,7 @@ class ReceiptService
             'cashier' => $return->returnedBy?->name,
             'lines' => $return->items->map(fn ($i) => [
                 'name' => $i->name, 'qty' => $this->qty((string) $i->qty),
-                'unit_price' => (string) $i->unit_price, 'line_total' => (string) $i->line_total,
+                'unit_price' => (string) $i->unit_price, 'line_total' => (string) $i->line_total, 'note' => $i->note ?? null,
             ])->values()->all(),
             'subtotal' => (string) $return->subtotal_refund,
             'tax' => (string) $return->tax_refund,

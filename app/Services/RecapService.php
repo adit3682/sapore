@@ -209,7 +209,9 @@ class RecapService
         $e->lr('Service', $m($r['service']));
         $e->lr('Penjualan', $m($r['gross']));
         $e->lr('Retur ('.$r['returns_count'].')', '-'.$m($r['returns_total']));
+        $e->line(str_repeat('=', $width));
         $e->lr('TOTAL BERSIH', $m($r['net']));
+        $e->line(str_repeat('=', $width));
 
         if (! empty($r['is_all']) && ! empty($r['branches'])) {
             $e->rule()->line('Ringkasan per cabang');

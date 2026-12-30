@@ -4,7 +4,9 @@ namespace App\Filament\Pages;
 
 use App\Enums\Role;
 use App\Models\KitchenTicket;
+use App\Services\PrintService;
 use App\Support\Access;
+use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
@@ -162,5 +164,44 @@ class KitchenScreen extends Page
         if ($t && $t->status === 'cancelled') {
             $t->update(['closed_at' => now()]);
         }
+    }
+
+    /** @var array<string, bool> */
+    private array $stationPrinters = [];
+
+    public function hasStationPrinter(int $branchId): bool
+    {
+        $role = $this->station() === 'drink' ? 'kitchen_drink' : 'kitchen_food';
+        $key = "{$branchId}:{$role}";
+
+        return $this->stationPrinters[$key] ??= app(PrintService::class)->printerFor($branchId, $role) !== null;
+    }
+
+    public function printTicket(int $id): void
+    {
+        $t = $this->ticket($id);
+        if (! $t) {
+            return;
+        }
+
+        $job = app(PrintService::class)->kitchenTicket($t, auth()->user());
+        if (! $job) {
+            Notification::make()->warning()
+                ->title('Belum ada printer dapur/bar aktif')
+                ->body('Tambahkan printer di Pengaturan > Printer atau gunakan tombol Browser.')
+                ->send();
+
+            return;
+        }
+
+        $job->status === 'done'
+            ? Notification::make()->success()
+                ->title('Tiket dikirim ke printer')
+                ->body('Status tersimpan di Penjualan > Antrean Cetak.')
+                ->send()
+            : Notification::make()->danger()
+                ->title('Gagal mencetak ke printer')
+                ->body($job->last_error ?: 'Cek status di Penjualan > Antrean Cetak.')
+                ->send();
     }
 }

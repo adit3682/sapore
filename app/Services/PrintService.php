@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\OrderStatus;
+use App\Models\KitchenTicket;
 use App\Models\Order;
 use App\Models\PrintJob;
 use App\Models\Printer;
@@ -141,6 +142,55 @@ class PrintService
         $ticketNote = $s->kitchenShowNotes($order->branch_id) ? null : $reason;
 
         return $this->enqueueKitchen($order, $lines, $label, $by, $ticketNote);
+    }
+
+    /** Cetak satu tiket stasiun dari Layar Dapur/Bar ke printer jaringan stasiun tersebut (sinkron). */
+    public function kitchenTicket(KitchenTicket $ticket, ?User $by = null): ?PrintJob
+    {
+        $ticket->loadMissing(['order.branch', 'order.cashier']);
+        $order = $ticket->order;
+        if (! $order) {
+            return null;
+        }
+
+        $role = $ticket->station === 'drink' ? 'kitchen_drink' : 'kitchen_food';
+        $title = $ticket->station === 'drink' ? 'MINUMAN' : 'DAPUR';
+        $printer = $this->printerFor($order->branch_id, $role);
+        if (! $printer) {
+            return null;
+        }
+
+        $lines = array_map(fn ($l) => [
+            'qty' => $l['qty'] ?? 1,
+            'name' => (string) ($l['name'] ?? ''),
+            'from' => filled($l['from'] ?? null) ? (string) $l['from'] : null,
+            'note' => $l['note'] ?? null,
+        ], $ticket->lines ?? []);
+        if (! $lines) {
+            return null;
+        }
+
+        $previous = PrintJob::where('order_id', $order->id)
+            ->where('kind', 'kitchen')
+            ->whereIn('role', [$role, 'kitchen_all'])
+            ->where('status', '!=', 'failed')
+            ->exists();
+        $label = $ticket->status === 'cancelled' ? 'BATAL' : ($previous ? 'CETAK ULANG' : null);
+
+        $s = app(SettingsService::class);
+        $paper = $this->paperFor($order->branch_id, $role, $printer);
+        [$bytes, $plain] = $this->tickets->render(
+            $order, $title, $lines, $label,
+            EscPos::widthFor($paper), $s->kitchenCopies($order->branch_id), $s->kitchenShowNotes($order->branch_id),
+        );
+
+        $job = $this->create(
+            $order->branch_id, $printer, $role, $order->id, 'kitchen',
+            "{$title} {$order->number}".($label ? " ({$label})" : ''),
+            $plain, $bytes, $by, deferred: false
+        );
+
+        return $this->send($job);
     }
 
     /** Struk kasir (order/retur) ke printer peran "Kasir". Null bila cabang belum punya printer kasir aktif. */

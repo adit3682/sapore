@@ -107,7 +107,12 @@
                                 @else
                                     <button type="button" class="ks-btn" wire:click="served({{ $t->id }})">Sudah diantar</button>
                                 @endif
-                                <button type="button" class="ks-btn ghost" x-on:click="window.saporePrintTicket && window.saporePrintTicket({{ \Illuminate\Support\Js::from($payload) }})">Cetak</button>
+                                @if ($this->hasStationPrinter($o->branch_id))
+                                    <button type="button" class="ks-btn ghost" wire:click="printTicket({{ $t->id }})" wire:loading.attr="disabled" wire:target="printTicket({{ $t->id }})">Cetak Printer</button>
+                                    <button type="button" class="ks-btn ghost" x-on:click="window.saporePrintTicket && window.saporePrintTicket({{ \Illuminate\Support\Js::from($payload) }})">Browser</button>
+                                @else
+                                    <button type="button" class="ks-btn ghost" x-on:click="window.saporePrintTicket && window.saporePrintTicket({{ \Illuminate\Support\Js::from($payload) }})">Cetak</button>
+                                @endif
                             </div>
                         </div>
                     @empty
